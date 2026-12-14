@@ -1341,7 +1341,7 @@ if (!canEdit) {
  const guard=document.createElement('style');guard.textContent='#edit-toggle{display:none!important}';document.head.append(guard);
 } else {
  const logout=document.createElement('form');logout.onsubmit=async e=>{e.preventDefault();try{await apiFetch('/logout',{method:'POST',signal:AbortSignal.timeout(5000)});}catch{}setToken('');location.reload();};
- const button=document.createElement('button');button.className='btn';button.textContent='Выйти · '+boot.account.login;
+ const button=document.createElement('button');button.className='btn';button.textContent='Выйти';button.setAttribute('aria-label','Выйти · '+boot.account.login);document.getElementById('open-organizer').textContent='Организатор';
  logout.append(button);document.getElementById('open-organizer').after(logout);
 }
 
