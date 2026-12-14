@@ -1,0 +1,1364 @@
+
+const backendOrigin='https://spaehmsskjdjrrftnpjq.supabase.co';
+const backend=backendOrigin+'/functions/v1/campaign';
+const key='sb_publishable___Bwj5oSdtbZ6ayiPG7fLw_8zI8X3zL';
+const tokenKey='ordos-campaign-session-v1';
+function token(){try{return sessionStorage.getItem(tokenKey)||'';}catch{return '';}}
+function setToken(t){if(t)sessionStorage.setItem(tokenKey,t);else sessionStorage.removeItem(tokenKey);}
+function apiFetch(path,options={}){
+ const headers=new Headers(options.headers);
+ if(token())headers.set('x-aos-session',token());
+ return fetch(backend+path,{...options,headers,cache:'no-store'});
+}
+function newSyncRequest(method,path){
+ const x=new XMLHttpRequest();x.open(method,backend+path,false);
+ if(token())x.setRequestHeader('x-aos-session',token());
+ return x;
+}
+function revisionFetch(){
+ return fetch(backendOrigin+'/rest/v1/ordos_revision?id=eq.1&select=revision',{headers:{apikey:key},cache:'no-store'});
+}
+let connectionOK=false;
+let boot={revision:0,map:null,panel:null,account:null};
+try{
+ const res=await apiFetch('/api/state',{signal:AbortSignal.timeout(8500)});
+ if(!res.ok)throw Error();
+ boot=await res.json();connectionOK=true;
+ if(token()&&!boot.account)setToken('');
+}catch{}
+let revision=boot.revision;
+const canEdit=Boolean(boot.account);
+
+const absent=Symbol('missing value');
+function sameValue(a,b){
+ if(a===b)return true;
+ if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+ const ka=Object.keys(a), kb=Object.keys(b);
+ return ka.length===kb.length&&ka.every(k=>Object.hasOwn(b,k)&&sameValue(a[k],b[k]));
+}
+function arrayKey(path){
+ if(/^panel\.(people|matches|rounds)$/.test(path))return x=>String(x.id??'');
+ if(path==='panel.archive')return x=>String(x.round?.id??'');
+ if(path==='panel.missionCatalog.changes')return x=>String(x.from)+':'+x.id+':'+x.rev;
+ if(/^panel\.versions\.[^.]+\.live$/.test(path))return x=>String(x.from)+':'+x.rev;
+ return null;
+}
+function mergeState(base,mine,remote){
+ function merge(a,b,c,path){
+  if(sameValue(a,b))return c;
+  if(sameValue(a,c)||sameValue(b,c))return b;
+  if(path==='panel.archiveCorrections')return c;
+  if(path==='panel.audit'&&Array.isArray(b)&&Array.isArray(c)){
+   return [...new Map([...c,...b].map(x=>[JSON.stringify(x),x])).values()].sort((x,y)=>String(x.at??'').localeCompare(String(y.at??''))).slice(-500);
+  }
+  const key=arrayKey(path);
+  if(key&&[a,b,c].every(Array.isArray)){
+   const all=[a,b,c].map(items=>new Map(items.map(item=>[key(item),item])));
+   if(all.every((m,i)=>m.size===[a,b,c][i].length&&!m.has(''))){
+    const keys=new Set([...all[2].keys(),...all[1].keys(),...all[0].keys()]);
+    return [...keys].map(k=>merge(...all.map(m=>m.has(k)?m.get(k):absent),path+'.'+k)).filter(v=>v!==absent);
+   }
+  }
+  const record=v=>v!==absent&&v!==null&&typeof v==='object'&&!Array.isArray(v);
+  if((record(a)||a===absent)&&record(b)&&record(c)){
+   const x=a===absent?{}:a, out=Object.create(null);
+   for(const k of new Set([...Object.keys(x),...Object.keys(b),...Object.keys(c)])){
+    const vals=[x,b,c].map(v=>Object.hasOwn(v,k)?v[k]:absent);
+    const v=merge(...vals,path?path+'.'+k:k);
+    if(v!==absent)out[k]=v;
+   }
+   return out;
+  }
+  throw Error('Тот же пункт уже изменил другой организатор. Запись не перезаписана. Скопируй свой текст, обнови данные и повтори.');
+ }
+ return structuredClone(merge(base,mine,remote,''));
+}
+
+
+let syncBase, serverKnown, nextApply=null, dirty=false, remoteRevision=revision, shownRevision=revision;
+const copyState=()=>structuredClone({map:{version:1,...(current===PRIMARY_MAP?territoryState():primaryTerritories)},panel:panelData});
+function serverRead(){
+ const x=newSyncRequest('GET','/api/state');x.send();
+ if(x.status!==200)throw Error('Сервер кампании недоступен');
+ return JSON.parse(x.responseText);
+}
+function commitState(){
+ if(!canEdit)return false;
+ const local=copyState();
+ try{
+  for(let tries=0;tries<3;tries++){
+   const draft=mergeState(syncBase??local,local,serverKnown??syncBase??local);
+   const request=newSyncRequest('PUT','/api/state');
+   request.setRequestHeader('Content-Type','application/json');
+   request.send(JSON.stringify({revision,...draft}));
+   if(request.status===409){
+    const fresh=serverRead();if(!fresh.account)throw Error('Войди заново как организатор.');
+    revision=fresh.revision;remoteRevision=revision;serverKnown={map:fresh.map??syncBase.map,panel:fresh.panel??syncBase.panel};
+    continue;
+   }
+   if(request.status!==200){
+    let error='Сервер не сохранил изменения (HTTP '+request.status+').';
+    try{error=JSON.parse(request.responseText).error||error;}catch{}
+    throw Error(error);
+   }
+   const saved=JSON.parse(request.responseText);
+   revision=saved.revision;remoteRevision=revision;shownRevision=revision;
+   panelData.archiveCorrections=saved.archiveCorrections??{};
+   local.panel.archiveCorrections=structuredClone(panelData.archiveCorrections);
+   draft.panel.archiveCorrections=structuredClone(panelData.archiveCorrections);
+   syncBase=local;serverKnown=draft;
+   dirty=false;
+   syncNotice('Сохранено в общем журнале');
+   if(!sameValue(local,draft)){
+    nextApply=draft;
+    queueMicrotask(()=>{if(nextApply){const data=nextApply;nextApply=null;installState(data,true);}});
+   }
+   return true;
+  }
+  throw Error('Журнал активно меняется. Нажми «Сохранить» ещё раз.');
+ }catch(error){syncNotice(error.message,true);if(shownRevision<revision)syncButton.hidden=false;return false;}
+}
+
+
+const MAP_GEOMETRY=[{"id": 1, "n": 1, "x": 188.4, "y": 44.0, "row": 0}, {"id": 2, "n": 2, "x": 259.1, "y": 44.0, "row": 0}, {"id": 3, "n": 3, "x": 329.8, "y": 44.0, "row": 0}, {"id": 4, "n": 4, "x": 400.5, "y": 44.0, "row": 0}, {"id": 5, "n": 5, "x": 471.2, "y": 44.0, "row": 0}, {"id": 6, "n": 6, "x": 153.05, "y": 104.7, "row": 1}, {"id": 7, "n": 7, "x": 223.75, "y": 104.7, "row": 1}, {"id": 8, "n": 8, "x": 294.45, "y": 104.7, "row": 1}, {"id": 9, "n": 9, "x": 365.15, "y": 104.7, "row": 1}, {"id": 10, "n": 10, "x": 435.85, "y": 104.7, "row": 1}, {"id": 11, "n": 11, "x": 506.55, "y": 104.7, "row": 1}, {"id": 12, "n": 12, "x": 577.25, "y": 104.7, "row": 1}, {"id": 13, "n": 13, "x": 117.7, "y": 165.4, "row": 2}, {"id": 14, "n": 14, "x": 188.4, "y": 165.4, "row": 2}, {"id": 15, "n": 15, "x": 259.1, "y": 165.4, "row": 2}, {"id": 16, "n": 16, "x": 329.8, "y": 165.4, "row": 2}, {"id": 17, "n": 17, "x": 400.5, "y": 165.4, "row": 2}, {"id": 18, "n": 18, "x": 471.2, "y": 165.4, "row": 2}, {"id": 19, "n": 19, "x": 541.9, "y": 165.4, "row": 2}, {"id": 20, "n": 20, "x": 612.6, "y": 165.4, "row": 2}, {"id": 21, "n": 21, "x": 82.35, "y": 226.1, "row": 3}, {"id": 22, "n": 22, "x": 153.05, "y": 226.1, "row": 3}, {"id": 23, "n": 23, "x": 223.75, "y": 226.1, "row": 3}, {"id": 24, "n": 24, "x": 294.45, "y": 226.1, "row": 3}, {"id": 25, "n": 25, "x": 365.15, "y": 226.1, "row": 3}, {"id": 26, "n": 26, "x": 435.85, "y": 226.1, "row": 3}, {"id": 27, "n": 27, "x": 506.55, "y": 226.1, "row": 3}, {"id": 28, "n": 28, "x": 577.25, "y": 226.1, "row": 3}, {"id": 36, "n": 29, "x": 117.7, "y": 286.8, "row": 4}, {"id": 37, "n": 30, "x": 188.4, "y": 286.8, "row": 4}, {"id": 38, "n": 31, "x": 259.1, "y": 286.8, "row": 4}, {"id": 39, "n": 32, "x": 329.8, "y": 286.8, "row": 4}, {"id": 40, "n": 33, "x": 400.5, "y": 286.8, "row": 4}, {"id": 41, "n": 34, "x": 471.2, "y": 286.8, "row": 4}, {"id": 42, "n": 35, "x": 541.9, "y": 286.8, "row": 4}, {"id": 43, "n": 36, "x": 612.6, "y": 286.8, "row": 4}, {"id": 44, "n": 37, "x": 82.35, "y": 347.5, "row": 5}, {"id": 45, "n": 38, "x": 153.05, "y": 347.5, "row": 5}, {"id": 46, "n": 39, "x": 223.75, "y": 347.5, "row": 5}, {"id": 47, "n": 40, "x": 294.45, "y": 347.5, "row": 5}, {"id": 48, "n": 41, "x": 365.15, "y": 347.5, "row": 5}, {"id": 49, "n": 42, "x": 435.85, "y": 347.5, "row": 5}, {"id": 50, "n": 43, "x": 506.55, "y": 347.5, "row": 5}, {"id": 51, "n": 44, "x": 577.25, "y": 347.5, "row": 5}, {"id": 52, "n": 45, "x": 117.7, "y": 408.2, "row": 6}, {"id": 53, "n": 46, "x": 188.4, "y": 408.2, "row": 6}, {"id": 54, "n": 47, "x": 259.1, "y": 408.2, "row": 6}, {"id": 55, "n": 48, "x": 329.8, "y": 408.2, "row": 6}, {"id": 56, "n": 49, "x": 400.5, "y": 408.2, "row": 6}, {"id": 57, "n": 50, "x": 471.2, "y": 408.2, "row": 6}, {"id": 58, "n": 51, "x": 541.9, "y": 408.2, "row": 6}, {"id": 59, "n": 52, "x": 223.75, "y": 468.9, "row": 7}, {"id": 60, "n": 53, "x": 294.45, "y": 468.9, "row": 7}, {"id": 61, "n": 54, "x": 365.15, "y": 468.9, "row": 7}, {"id": 62, "n": 55, "x": 435.85, "y": 468.9, "row": 7}, {"id": 63, "n": 56, "x": 506.55, "y": 468.9, "row": 7}];
+const maps=[{"src": "./assets/map-305b2f80d8.webp", "name": "Северный рубеж", "note": "Холодная вода, хвойный лес и тёплый свет на скалах"}, {"src": "./assets/map-2853d76ba9.webp", "name": "Золотые земли", "note": "Медные леса, светлый камень и тёмная река"}, {"src": "./assets/map-4d83241e6c.webp", "name": "Туманные земли", "note": "Глубокая зелень, холодные воды и туман в долинах"}, {"src": "./assets/map-0476a4b93d.webp", "name": "Пепельный разлом", "note": "Тёмный камень и медные блики на фоне зелени"}, {"src": "./assets/map-343e2f9b80.webp", "name": "Старый атлас", "note": "Рисованный рельеф, сепия и изумрудные леса"}];
+
+// Исходные описания и интерактивная карта
+const objectEffects={"Крепость": "Точка обороны. При атаке по этому гексу играете согласованный сценарий обороны. Без автоматического бонуса к броскам или очкам.", "Руины": "Точка разведки. Спор за руины можно связать со сценарием поиска реликвии или контроля цели. Бонус к счёту отдельно не начислять.", "Врата Царств": "", "Место Силы": "Сюжетная цель на карте. Если клуб захочет награду за удержание, выбрать её и лимит отдельно. В текущем предпросмотре бонуса нет."};
+const labels={"17":"Крепость","47":"Крепость","16":"Врата Царств","27":"Врата Царств","60":"Врата Царств"}, $=id=>document.getElementById(id);
+const tiles=[...document.querySelectorAll('.tile')], buttons=[...document.querySelectorAll('.style')];const PRIMARY_MAP=3;let current=PRIMARY_MAP,last=null,mapPrefs={},archiveMapCard=null;
+const grid=MAP_GEOMETRY, byId=new Map(grid.map(t=>[t.id,t])), byNumber=new Map(grid.map(t=>[t.n,t]));
+const numberOf=id=>String(byId.get(Number(id))?.n??"—").padStart(2,"0");
+function show(i){if(!edit||mapRecord(i)?.removed)i=PRIMARY_MAP;if(!maps[i])return; useMapTerritories(i);current=i; $('artwork').setAttribute('href',maps[i].src); $('artwork').setAttributeNS('http://www.w3.org/1999/xlink','href',maps[i].src); document.querySelector('.hero').style.setProperty('--hero','url("'+new URL(maps[i].src,document.baseURI).href+'")'); displayMapCard(i); buttons.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));renderObjects();}
+function card(n){if(!byId.has(n))return;last=tiles.find(t=>+t.dataset.n===n);selectedHex=n;syncCard();tiles.forEach(x=>x.classList.toggle('selected',+x.dataset.n===n));$('tile-title').textContent='Гекс '+numberOf(n);$('tile-object').textContent=current===PRIMARY_MAP&&labels[n]&&objectAt(n)==='Крепость'?'Главная крепость · '+names[n===17?1:2]:objectAt(n)||'Объект не отмечен';$('tile-effect').textContent=objectAt(n)?displayCopy(keyForObject[objectAt(n)]):'Игровой объект не назначен.';$('tile-effect').hidden=!$('tile-effect').textContent;$('jump').value=n;if(!$('territory').open){$('territory').showModal();$('territory').scrollTop=0;}}
+buttons.forEach((b,i)=>b.addEventListener('click',()=>{if(edit){show(i);refresh()}}));
+tiles.forEach(t=>{
+ const n=+t.dataset.n;
+ for(const ev of ['pointerenter','focus'])t.addEventListener(ev,()=>{hotHex=n});
+ t.addEventListener('click',e=>tileAction(n,e.shiftKey));
+ t.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();tileAction(n,e.shiftKey)}});
+});
+for(const t of grid){const o=document.createElement('option');o.value=t.id;o.textContent='Гекс '+numberOf(t.id);$('jump').append(o);}
+$('jump').addEventListener('change',e=>card(+e.target.value));
+for(const id of ['tile-back','tile-close'])$(id).onclick=()=>{if($('territory').open)$('territory').close()};
+$('territory').addEventListener('close',()=>{if($('territory').open)return;selectedHex=0;$('jump').value='';tiles.forEach(x=>x.classList.remove('selected'));last?.focus({preventScroll:true});});
+
+
+
+
+
+
+// Сетка, владения и локальное состояние карты
+const sectionLayer=$('border-layer'), NAMESPACE='http://www.w3.org/2000/svg';
+const lowerExample=new Set([45,46,47,48,49,53,59]);
+const upperExample=new Set([...lowerExample].map(i=>64-i));
+const vectors=[[35.35,-60.7],[70.7,0],[35.35,60.7],[-35.35,60.7],[-70.7,0],[-35.35,-60.7]];
+function svgNode(t, attrs){const node=document.createElementNS(NAMESPACE,t);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
+function vertex(t,i){const a=Math.PI*i/3;return [+(t.x+39.6*Math.sin(a)).toFixed(2),+(t.y-39.6*Math.cos(a)).toFixed(2)];}
+let playOwners=new Map(), preview=null, visibleSnapshot=null;
+let layer='owned', edit=false, selectedHex=0, storageOK=true, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
+const defaults=Object.fromEntries([...upperExample].map(id=>[id,1]).concat([...lowerExample].map(id=>[id,2])));
+let starts={}, results={}, startConfigured=boot.map?.startConfigured===true;
+function safeAssignments(input){
+ return Object.fromEntries(Object.entries(input||{}).filter(([id,val])=>/^([1-9]|[1-5][0-9]|6[0-3])$/.test(id)&&[0,1,2].includes(val)));
+}
+try{
+ const saved=boot.map;
+ if(saved&&saved.version===1){starts=safeAssignments(saved.starts);startConfigured ||= Object.keys(starts).length>0;results=safeAssignments(saved.results);objects=Object.fromEntries(Object.entries(saved.objects||{}).filter(([id,val])=>/^([1-9]|[1-5][0-9]|6[0-3])$/.test(id)&&(val===''||Object.hasOwn(objectEffects,val))))}
+}catch{storageOK=false}
+const territoryState=()=>({starts,results,objects,startConfigured});
+let primaryTerritories=territoryState();
+function useMapTerritories(index){
+ if(index===current)return;
+ if(current===PRIMARY_MAP)primaryTerritories=territoryState();
+ const saved=index===PRIMARY_MAP?primaryTerritories:panelData.mapTerritories?.[index];
+ ({starts,results,objects,startConfigured}=structuredClone(saved??{starts:{},results:{},objects:{},startConfigured:false}));
+ undoStack=[];redoStack=[];
+}
+function save(){
+ if(current===PRIMARY_MAP)primaryTerritories=territoryState();
+ else (panelData.mapTerritories??={})[current]=territoryState();
+ storageOK=commitState();
+}
+const owner=(id)=>(current===PRIMARY_MAP?playOwners.get(id):undefined)??(visibleSnapshot?.results??results)[id]??(visibleSnapshot?.starts??starts)[id]??(showExample()?defaults[id]:0)??0;
+const names=['Нейтрально','Сторона А','Сторона Б'];
+const showExample=()=>current===PRIMARY_MAP&&!preview&&!visibleSnapshot&&!startConfigured&&!Object.keys(results).length;
+function side(t){return owner(t.id)}
+function syncCard(){
+ if(!selectedHex)return;
+ const currentOwner=owner(selectedHex);
+ $('tile-zone').textContent='Зона: '+names[currentOwner]+'.';
+ $('tile-editor').hidden=!edit;
+ $('tile-back').textContent=edit?'← К карте без сохранения':'← К карте';
+ $('assign-label').textContent='Владелец';
+ $('assign-side').value=String(currentOwner);
+ $('save-tile').textContent='Сохранить гекс';
+ const manual=panelData.territoryOverrides?.[tourValue];
+ $('undo-result').hidden=current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)?false:!Object.hasOwn(results,selectedHex);
+ $('undo-result').textContent='Отменить ручное владение';
+ $('assign-object').value=objectAt(selectedHex);
+ $('move-object-panel').hidden=!objectAt(selectedHex);
+ $('move-target').value='';
+ $('edit-status').textContent='';
+ battleTarget(selectedHex);
+}
+function refresh(){
+ const mode=2;
+ $('style-picker').hidden=!edit;
+ if(edit)buttons.forEach((b,i)=>{const img=b.querySelector('img');if(!mapRecord(i).removed&&!img.hasAttribute('src'))img.src=maps[i].src;});
+ if((!edit&&current!==PRIMARY_MAP)||mapRecord(current)?.removed)show(PRIMARY_MAP);
+ sectionLayer.replaceChildren();
+ const fill=['','#47a8f3','#ff9a4f'],edge=['','#a6dcff','#ffd0a1'];
+ const zones=new Map(grid.map(t=>[t.id,side(t)]));
+ const fills=svgNode('g',{}),outlines=svgNode('g',{});
+ sectionLayer.append(fills,outlines);
+ for(const t of grid){
+  const s=zones.get(t.id),tile=tiles.find(node=>+node.dataset.n===t.id);
+  if(tile)tile.setAttribute('aria-label','Гекс '+numberOf(t.id)+', '+names[s]);
+  if(!s)continue;
+  const points=Array.from({length:6},(_,i)=>vertex(t,i).join(',')).join(' ');
+  fills.append(svgNode('polygon',{points,fill:fill[s],class:'territory-fill','data-zone':s,'data-hex':t.id,stroke:edge[s],'stroke-opacity':'.72','stroke-width':'.9'}));
+  vectors.forEach(([dx,dy],i)=>{
+    const g=grid.find(x=>Math.abs(x.x-t.x-dx)<2&&Math.abs(x.y-t.y-dy)<2);
+    if(g&&zones.get(g.id)===s)return;
+    const [x1,y1]=vertex(t,i),[x2,y2]=vertex(t,(i+1)%6);
+    const line={x1,y1,x2,y2,'stroke-linecap':'round','data-zone':s};
+    outlines.append(svgNode('line',{...line,stroke:'#111922','stroke-width':4.8}));
+    outlines.append(svgNode('line',{...line,stroke:edge[s],class:'territory-edge'}));
+  });
+ }
+ const counts=[0,0,0];for(const t of grid)counts[side(t)]++;
+ $('count-a').textContent=names[1];
+ $('total-a').textContent=counts[1];
+ $('count-b').textContent=names[2];
+ $('total-b').textContent=counts[2];
+ $('count-n').textContent='Нейтрально';
+ $('total-n').textContent=counts[0];
+ $('map-layer-caption').textContent=showExample()?'Владение · стартовая схема':'Владение';
+ $('edit-toggle').setAttribute('aria-pressed',String(edit));
+ $('edit-toggle').textContent=edit?'Закрыть редактор карты':'Редактор карты';
+ $('brush-bar').hidden=!edit; $('mapbox').classList.toggle('paint',edit&&brush!=='off');
+ document.querySelectorAll('.brush').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.brush===brush)));
+ $('undo').disabled=!undoStack.length; $('redo').disabled=!redoStack.length;
+ renderObjects();
+ $('border-note').textContent=edit?(layer==='start'?'Выбери гекс и назначь стартовую сторону. Изменения сохраняются в общем журнале.':'Выбери гекс, чтобы изменить владельца или объект. Результат боя в журнале сохранится.'):(showExample()?'Синий — сторона А, оранжевый — сторона Б. Реальная стартовая разметка ещё не задана.':layer==='start'?'Показана сохранённая стартовая разметка.':counts[1]+counts[2]===0?'Владений на этот тур пока нет.':'Показаны владения на выбранный тур.');
+ if(selectedHex)syncCard();
+}
+$('edit-toggle').addEventListener('click',()=>{if(!canEdit)return;edit=!edit;brush='off';refresh()});
+function setOwner(id,side){
+ if(current!==PRIMARY_MAP){results[id]=side;return;}
+ const overrides=(panelData.territoryOverrides??={})[tourValue]??={};
+ overrides[id]=side;
+}
+$('save-tile').addEventListener('click',()=>{
+ if(!edit||!selectedHex)return;
+ const side=+$('assign-side').value,object=$('assign-object').value;
+ if(![0,1,2].includes(side))return;
+ const previous=owner(selectedHex);
+ apply(()=>{
+  if(side!==previous)setOwner(selectedHex,side);
+  if(object!==objectAt(selectedHex))objects[selectedHex]=object;
+ });
+ card(selectedHex);
+ $('edit-status').textContent=storageOK?'Гекс сохранён.':'Сервер не сохранил гекс. Обнови страницу и повтори.';
+});
+$('undo-result').addEventListener('click',()=>{
+ if(!edit||!selectedHex)return;
+ apply(()=>{
+  const manual=panelData.territoryOverrides?.[tourValue];
+  if(current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)){delete manual[selectedHex];return;}
+  delete results[selectedHex];
+ });
+ card(selectedHex);
+ $('edit-status').textContent=storageOK?'Ручное владение отменено.':'Сервер не сохранил отмену.';
+});
+
+// Кисть, перенос объектов, история действий и горячие клавиши
+function objectAt(n){const values=visibleSnapshot?.objects??objects;return Object.hasOwn(values,n)?values[n]:(current===PRIMARY_MAP?labels[n]||'':'')}
+const markers={'Крепость':'fort','Руины':'ruins','Врата Царств':'gate','Место Силы':'power'};
+function renderObjects(){
+ const marks=$('object-marks');
+ marks.replaceChildren();
+ for(const t of grid){
+  const value=objectAt(t.id);
+  if(!markers[value])continue;
+  marks.append(svgNode('circle',{cx:t.x,cy:t.y+3,r:13,fill:'#131a15',stroke:'#e9cf9c','stroke-width':1.2}));
+  marks.append(svgNode('use',{x:t.x-11,y:t.y-8,width:22,height:22,href:'#'+markers[value]}));
+ }
+}
+const snapshot=()=>JSON.stringify([starts,results,objects,startConfigured,current===PRIMARY_MAP?panelData.territoryOverrides??{}:null]);
+function restoreMapSnapshot(value){
+ const [savedStarts,savedResults,savedObjects,savedConfig,overrides]=JSON.parse(value);
+ starts=savedStarts;results=savedResults;objects=savedObjects;startConfigured=savedConfig;
+ if(current===PRIMARY_MAP)panelData.territoryOverrides=overrides??{};
+}
+function apply(fn){
+ const old=snapshot();const seed=showExample()?defaults:null;fn();if(old===snapshot()){storageOK=true;return;}
+ if(seed&&JSON.stringify(JSON.parse(old)[1])!==JSON.stringify(results)){starts={...seed,...starts};startConfigured=true;}
+ if(JSON.stringify(JSON.parse(old)[0])!==JSON.stringify(starts))startConfigured=true;
+  save();
+ if(!storageOK){restoreMapSnapshot(old);refresh();return;}
+ undoStack.push(old);if(undoStack.length>120)undoStack.shift();
+ redoStack=[];
+ if(typeof window.mapAudit==='function')window.mapAudit(old);
+ playOwners=battlesThrough(tourValue);refresh();
+}
+function historyStep(from,to,message){
+ if(!edit||!from.length)return;
+ const old=snapshot();restoreMapSnapshot(from.at(-1));save();
+ if(!storageOK){restoreMapSnapshot(old);refresh();return;}
+ from.pop();to.push(old);playOwners=battlesThrough(tourValue);refresh();
+ $('brush-status').textContent=message;
+}
+$('undo').onclick=()=>historyStep(undoStack,redoStack,'Последнее изменение отменено.');
+$('redo').onclick=()=>historyStep(redoStack,undoStack,'Изменение возвращено.');
+function chooseBrush(v){brush=v;if(v!=='off')tiles.forEach(x=>x.classList.remove('selected'));refresh();$('brush-status').textContent=v==='off'?'Кисть выключена. Клик по гексу откроет карточку.':'Выбрано: '+names[+v]+'. Клик по гексу сразу применяет цвет.';}
+document.querySelectorAll('.brush').forEach(b=>b.onclick=()=>chooseBrush(b.dataset.brush));
+function tileAction(n,open){
+ if(!edit||brush==='off'||open){card(n);return}
+ const v=+brush;
+ apply(()=>{if(v!==owner(n))setOwner(n,v)});
+ $('brush-status').textContent='Гекс '+numberOf(n)+': '+names[v]+(storageOK?'':' (не сохранено после закрытия)');
+}
+document.addEventListener('keydown',e=>{
+ if(!edit||$('territory').open||!$('organizer').hidden||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable)return;
+ const ctrl=e.ctrlKey||e.metaKey,k=e.code;
+ if(!ctrl&&['Digit0','Digit1','Digit2'].includes(k)){e.preventDefault();chooseBrush(k.at(-1));return}
+ if(!ctrl&&e.key==='Escape'){chooseBrush('off');return}
+ if(!ctrl)return;
+ if(k==='KeyZ'){e.preventDefault();e.shiftKey?$('redo').click():$('undo').click();}
+ if(k==='KeyY'){e.preventDefault();$('redo').click();}
+ if(!hotHex)return;
+ if(k==='KeyC'&&!getSelection()?.toString()){
+  e.preventDefault();copy={side:layer==='start'?(starts[hotHex]??0):owner(hotHex),layer,object:objectAt(hotHex)};
+  $('brush-status').textContent='Настройки гекса '+numberOf(hotHex)+' скопированы.';
+ }
+ if(k==='KeyV'&&copy){
+  e.preventDefault();
+  if(copy.layer!==layer){$('brush-status').textContent='Переключись на тот же вид карты, чтобы вставить настройки.';return}
+  apply(()=>{if(copy.side!==owner(hotHex))setOwner(hotHex,copy.side);objects[hotHex]=copy.object});
+  $('brush-status').textContent='Настройки вставлены в гекс '+numberOf(hotHex)+'.';
+ }
+});
+$('save-object').onclick=()=>{
+ if(!edit||!selectedHex)return;
+ const value=$('assign-object').value;
+ apply(()=>{objects[selectedHex]=value});
+ card(selectedHex);$('edit-status').textContent=storageOK?(value?'Объект сохранён.':'Объект убран.'):'Сервер не сохранил объект.';
+};
+$('move-object').onclick=()=>{
+ if(!edit||!selectedHex)return;
+ const to=byNumber.get(+$('move-target').value)?.id,value=objectAt(selectedHex);
+ if(!value||!to||to===selectedHex){
+  $('edit-status').textContent='Введи номер другого гекса от 01 до 56.';return;
+ }
+ if(objectAt(to)){$('edit-status').textContent='На целевом гексе уже есть объект. Сначала освободи его или выбери другой гекс.';return}
+ apply(()=>{objects[selectedHex]='';objects[to]=value});
+ card(storageOK?to:selectedHex);$('edit-status').textContent=storageOK?'Объект перенесён в гекс '+numberOf(to)+'.':'Сервер не сохранил перенос.';
+};
+refresh();
+
+show(current);
+
+// Настройки организатора, туры, версии миссий и правил, архив
+const initialPanel=()=>({people:[],matches:[],rounds:Array.from({length:6},(_,i)=>({id:i+1,start:'',end:'',reason:'',closed:false})),teamA:5,teamB:5,roundCount:6,versions:{missions:{draft:null,live:[]},rules:{draft:null,live:[]}},archive:[]});
+let panelData=initialPanel(),activePanel=null,roundId=1,tourValue=1;
+try{const p=boot.panel;if(p?.rounds?.length&&p?.versions&&Array.isArray(p.archive))panelData=p}catch{}
+
+const escHTML=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function storePanel(){return commitState()}
+const tourOptions=(currentRound)=>panelData.rounds.map(r=>'<option value="'+r.id+'"'+(r.id===currentRound?' selected':'')+'>Тур '+r.id+(r.closed?' · в архиве':'')+'</option>').join('');
+const getRound=id=>panelData.rounds.find(r=>r.id===id);
+const liveFor=(kind,id)=>panelData.versions[kind].live.filter(x=>x.from<=id).sort((a,b)=>a.from-b.from||a.rev-b.rev).at(-1)||null;
+const dateShift=(iso,n)=>{const a=new Date(iso+'T00:00:00Z');a.setUTCDate(a.getUTCDate()+n);return a.toISOString().slice(0,10)};
+const fmt=z=>z?z.split('-').reverse().join('.'):'не назначена';
+function contentSeed(kind){return panelData.versions[kind].draft||liveFor(kind,tourValue)||ruleBaseline()}
+function panelSection(kind,reveal=false){
+ if(kind?.startsWith('card:'))return openCardEditor(kind.slice(5));
+ activePanel=kind;
+ const d=$('panel-content');d.hidden=!kind;
+ document.querySelectorAll('#organizer [data-panel]').forEach(e=>e.setAttribute('aria-expanded',String(e.dataset.panel===kind)));
+ if(!kind){d.textContent='';return}
+ const head='<div class="panel-actions"><button type="button" id="panel-back" class="btn">← Назад</button></div>';
+ let content='';
+ if(kind==='rounds'){
+  const r=getRound(roundId)||panelData.rounds[0];roundId=r.id;
+  content='<h3>Туры и составы</h3><p class="note">Даты показывают расписание. Туры не переключаются по дате. Выбор номера здесь открывает его настройки. Для игроков следующий тур откроется после закрытия текущего. Если оставить окончание пустым, тур продлится 14 дней.</p><form id="round-config"><div class="panel-row"><label>Игроков на стороне А <input id="team-a" type="number" min="1" max="99" required value="'+panelData.teamA+'"></label><label>На стороне Б <input id="team-b" type="number" min="1" max="99" required value="'+panelData.teamB+'"></label><label>Всего туров <input id="round-count" type="number" min="1" max="24" required value="'+panelData.rounds.length+'"></label><button class="btn">Сохранить</button></div></form><hr><label>Тур <select id="panel-round">'+tourOptions(roundId)+'</select></label>';
+  content+='<p><button type="button" class="btn" id="round-export">Скачать данные тура (JSON)</button></p>';
+  if(r.closed&&correctionTour!==r.id){
+   content+='<p>Тур закрыт. Исправление не меняет текущий тур для игроков.</p><div class="panel-actions"><button type="button" class="btn primary" id="round-correct">Редактировать закрытый тур</button><button type="button" class="btn" id="round-preview">Посмотреть снимок</button></div>';
+  }
+  else content+='<form id="round-dates"><div class="panel-row"><label>Начало <input id="round-start" type="date" required value="'+r.start+'"></label><label>Окончание <input id="round-end" type="date" value="'+r.end+'"></label></div><label>Причина продления <input id="round-reason" maxlength="200" value="'+escHTML(r.reason)+'" placeholder="Нужна при продлении"></label><button class="btn primary">Сохранить даты</button></form>'+(r.closed?'<p class="note">Исправление тура '+r.id+'. Сохраняй изменения в каждом разделе.</p><div class="panel-actions"><button type="button" class="btn" id="round-correct-matches">Редактировать матчи</button><button type="button" class="btn" id="round-correct-missions">Редактировать миссии</button><button type="button" class="btn" id="round-correct-end">Завершить исправления</button></div>':'<p><button class="btn" id="round-close">Закрыть тур и создать снимок</button></p>');
+ }
+ if(kind==='people'||kind==='matches')content=formatExtra(kind);
+ if(kind==='missions')content=missionManager();
+ if(kind==='rules'){
+   const v=panelData.versions[kind],h=kind==='missions'?'Миссии':'Правила',draft=contentSeed(kind);
+   const start=v.draft?.from??tourValue;
+   content='<h3>'+h+'</h3><p class="note">Существующая версия не затирается. Черновик видит только организатор. Опубликованная версия появится с выбранного тура.</p><form id="content-editor"><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(draft?.title||'')+'"></label><label>Текст <textarea id="draft-text" '+(kind==='rules'?'':'')+'maxlength="18000">'+escHTML(draft?.text||'')+'</textarea></label>' +formatFilePicker('rules','Вложения регламента')+'<label>Вступает в силу с тура <select id="draft-from">'+tourOptions(start)+'</select></label><div class="panel-actions"><button class="btn" id="draft-save" type="submit">Сохранить черновик</button><button class="btn primary" id="draft-publish" type="button">Применить версию</button></div></form><h3>История версий</h3>'+(v.live.length?v.live.map(x=>'<div class="panel-line">Версия '+x.rev+' · с тура '+x.from+' · '+escHTML(x.title)+'</div>').join(''):'<p class="note">Новых версий ещё нет.</p>');
+ }
+ if(kind==='maps')content=mapManager();
+ if(kind==='history'){
+  const logs=[...(panelData.audit||[])].reverse();
+  content='<h3>История действий</h3><p class="note">История действий организаторов.</p>'+(logs.length?logs.map(x=>'<div class="manage-row"><strong>'+escHTML(x.action)+'</strong><span>'+escHTML(new Date(x.at).toLocaleString('ru-RU'))+' · '+escHTML(x.actor||'')+' · '+escHTML(x.detail)+'</span></div>').join(''):'<p>Записей пока нет.</p>');
+ }
+ if(kind==='archive'){
+  content='<h3>Архив</h3><p class="note">Снимок сохраняет карту, даты, миссии и правила. В архив входят также матчи этого тура.</p>'+(panelData.archive.length?panelData.archive.map(x=>'<div class="panel-line">Тур '+x.round.id+' · '+fmt(x.round.start)+' → '+fmt(x.round.end)+' <button class="btn" data-snapshot="'+x.round.id+'">Открыть снимок</button></div>').join(''):'<p>Пока пусто. Закрой пробный тур в «Туры и составы».</p>');
+ }
+ d.innerHTML=head+'<div class="panel-body">'+content+'<p id="panel-msg" role="status"></p></div>';
+ $('panel-back').onclick=()=>panelSection(null);
+ const msg=x=>{$('panel-msg').textContent=x};
+ if(kind==='maps')wireMapManager(msg,reveal);
+ if(kind==='people'||kind==='matches')wireExtra(kind,msg);
+ if(reveal&&kind==='people')revealEditor($('people-form'),$('people-name'));
+ if(reveal&&kind==='matches')revealEditor($('games-form')||$('games-tour'),$('game-result')||$('game-hex')||$('games-tour'));
+ const stored=x=>msg(storePanel()?x:'Применено, но этот браузер не сохранил данные после закрытия.');
+ if(kind==='rounds'){
+  $('round-export').onclick=exportRound;
+  $('round-config').onsubmit=e=>{
+   e.preventDefault();const n=+$('round-count').value;
+   if(panelData.rounds.slice(n).some(t=>t.closed||t.start)||panelData.matches.some(g=>g.tour>n)||panelData.versions.rules.live.some(x=>x.from>n)||panelData.versions.rules.draft?.from>n||missionCatalog.changes.some(x=>x.from>n)||Object.values(missionCatalog.drafts).some(x=>x.from>n)){msg('Нельзя удалить тур с датами, сохранённой версией или архивом.');return}
+   panelData.teamA=+$('team-a').value;panelData.teamB=+$('team-b').value;
+   while(panelData.rounds.length<n)panelData.rounds.push({id:panelData.rounds.length+1,start:'',end:'',reason:'',closed:false});
+   panelData.rounds.length=n;roundId=Math.min(roundId,n);panelSection(kind);renderPublic();stored('Настройки сохранены. Формат матчей: 1 на 1.');
+  };
+  $('panel-round').onchange=e=>{roundId=+e.target.value;panelSection(kind)};
+  const correct=$('round-correct');
+  if(correct)correct.onclick=()=>{
+   if(!canEdit||!getRound(roundId)?.closed)return;
+   correctionTour=roundId;tourValue=roundId;renderPublic();panelSection('rounds');
+  };
+  const showSnapshot=$('round-preview');
+  if(showSnapshot)showSnapshot.onclick=()=>beginPreview(roundId,true);
+  const editMatches=$('round-correct-matches');
+  if(editMatches)editMatches.onclick=()=>{tourValue=correctionTour;renderPublic();panelSection('matches');};
+  const editMissions=$('round-correct-missions');
+  if(editMissions)editMissions.onclick=()=>{missionTour=correctionTour;panelSection('missions');};
+  const finish=$('round-correct-end');
+  if(finish)finish.onclick=()=>{
+   correctionTour=null;tourValue=[...publicTours()].at(-1)??1;roundId=tourValue;
+   renderPublic();panelSection('rounds');$('panel-msg').textContent='Исправления завершены.';
+  };
+  const dates=$('round-dates');
+  if(dates)dates.onsubmit=e=>{
+   e.preventDefault();const r=getRound(roundId),newStart=$('round-start').value,newEnd=$('round-end').value||dateShift(newStart,14),reason=$('round-reason').value.trim();
+   if(newEnd<newStart){msg('Окончание не может быть раньше начала.');return}
+   if(!r.closed&&r.end&&newEnd>r.end&&(!reason||reason===r.reason)){msg('Укажи новую причину продления тура.');return}
+   const previousEnd=r.end;
+   r.start=newStart;r.end=newEnd;r.reason=reason;panelSection(kind);renderPublic();stored(previousEnd&&newEnd>previousEnd?'Тур продлён. Даты других туров не изменились.':'Даты сохранены.');
+  };
+  $('round-dates')?.insertAdjacentHTML('beforebegin','<div class="round-picks">'+panelData.rounds.map(t=>'<button type="button" class="btn" data-pick="'+t.id+'" aria-pressed="'+(t.id===roundId)+'">Тур '+t.id+'</button>').join('')+'</div>');
+  d.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{roundId=+b.dataset.pick;panelSection(kind)});
+  const closer=$('round-close');
+  if(closer)closer.onclick=()=>{
+   const r=getRound(roundId);
+   if(!r.start||!r.end){msg('Сначала сохрани даты тура.');return}
+   if(panelData.matches.some(g=>g.tour===r.id&&g.result==='Назначен')){msg('В туре есть пары без результата. Заверши их или удали до закрытия.');return}
+   if(closer.dataset.confirm!=='yes'){closer.dataset.confirm='yes';closer.textContent='Подтвердить закрытие';msg('Будет сохранён неизменяемый снимок тура в архиве.');return}
+   r.closed=true;panelData.archive.push(structuredClone({round:r,matches:panelData.matches.filter(x=>x.tour===r.id),cardCopy:panelData.cardCopy,people:panelData.people,map:PRIMARY_MAP,mapCard:activeMapData(),gridVersion:2,...(current===PRIMARY_MAP?territoryState():primaryTerritories),battleOwners:Object.fromEntries(battlesThrough(r.id)),missions:missionsAt(r.id),rules:liveFor('rules',r.id),teamA:panelData.teamA,teamB:panelData.teamB}));audit('Тур закрыт','Тур '+r.id);const next=panelData.rounds.find(t=>!t.closed);if(next){tourValue=next.id;roundId=next.id;}panelSection('rounds');renderPublic();stored(next?'Тур '+r.id+' закрыт. Игрокам доступен тур '+next.id+'.':'Тур '+r.id+' закрыт. Все туры завершены.');
+  };
+ }
+ if(kind==='missions'){wireMissionManager(msg);if(reveal)revealEditor($('mission-new')||$('panel-content'))}
+ if(kind==='rules'){
+  wireContentEditor(kind,panelData.versions[kind],contentSeed(kind),msg,stored);
+  if(reveal)revealEditor($('content-editor'),$('draft-title'));
+ }
+ if(kind==='archive')d.querySelectorAll('[data-snapshot]').forEach(x=>x.onclick=()=>beginPreview(+x.dataset.snapshot,true));
+}
+let correctionTour=null;
+const canChangeRound=id=>canEdit&&!preview&&Boolean(getRound(id))&&(!getRound(id).closed||correctionTour===id);
+function archiveFor(id){
+ const initial=panelData.archive.find(snapshot=>snapshot.round.id===id);
+ if(!initial)return null;
+ return {...initial,...panelData.archiveCorrections?.[id]};
+}
+function publicTours(){
+ const current=panelData.rounds.find(r=>!r.closed);
+ return new Set(panelData.rounds.filter(r=>r.closed||r===current).map(r=>r.id));
+}
+function renderPublic(){
+ names[1]=panelData.sideNames?.[0]||'Сторона А';names[2]=panelData.sideNames?.[1]||'Сторона Б';
+ if((!canEdit||preview)&&!publicTours().has(tourValue))tourValue=[...publicTours()].at(-1)??1;
+ tourValue=Math.max(1,Math.min(tourValue,panelData.rounds.length));
+ visibleSnapshot=preview?.snap??((!canEdit||preview)?archiveFor(tourValue):null);
+ playOwners=visibleSnapshot?new Map(Object.entries(visibleSnapshot.battleOwners||{}).map(([id,v])=>[+id,v])):battlesThrough(tourValue);
+ refresh();displayMapCard(current);
+ const tour=$('tour');tourValue=Math.min(tourValue,panelData.rounds.length);tour.innerHTML=canEdit&&!preview?tourOptions(tourValue):tourOptions(tourValue).replace(/<option value="(\d+)"[^>]*>[^<]*<\/option>/g,(option,id)=>publicTours().has(+id)?option:'');
+ const r=getRound(tourValue);
+ $('match-note').textContent='Тур '+tourValue+(r?.end?' · до '+fmt(r.end):'')+(r?.reason?' · '+r.reason:'')+'. Рабочие матчи не загружены.';
+ renderFullRules();
+ renderMissionCatalog();
+ renderJournal();renderArchive();renderCardCopies();renderRosters();
+}
+function ruleBaseline(){return JSON.parse($('rule-baseline').textContent)}
+function renderFullRules(){
+ const rule=liveFor('rules',tourValue)??visibleSnapshot?.rules??ruleBaseline();
+ const container=$('rule-version'),heading=document.createElement('h3');
+ heading.textContent=rule.title;container.replaceChildren(heading);
+ if(rule.text){
+  const copy=document.createElement('p');copy.className='panel-text';copy.textContent=rule.text;container.append(copy);
+ }
+ if(rule.files?.length){
+  const list=document.createElement('ul'),status=document.createElement('p');
+  list.className='mission-downloads';status.setAttribute('role','status');
+  fillDownloadList(list,status,rule.files,true);container.append(list,status);
+ }
+}
+function renderArchive(){
+ const box=$('public-archive');box.replaceChildren();
+ const query=$('archive-search').value.trim().toLocaleLowerCase('ru');
+ if(!panelData.archive.length){box.textContent='Снимков пока нет. Они появятся после закрытия тура.';}
+ else for(const x of panelData.archive){
+  const games=(x.matches||[]).filter(g=>!query||(g.a+' '+g.b).toLocaleLowerCase('ru').includes(query));
+  if(query&&!games.length)continue;
+  const row=document.createElement('div');row.className='panel-line';row.append('Тур '+x.round.id+' · '+fmt(x.round.start)+' → '+fmt(x.round.end)+' ');
+  const b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Открыть снимок';b.onclick=()=>{if(preview)endPreview(false);beginPreview(x.round.id,false)};row.append(b);if(games.length){const p=document.createElement('p');p.className='matched-note';p.textContent=games.map(g=>g.a+' / '+g.b+' · '+g.result).join('; ');row.append(p)}box.append(row);
+ }
+ if(query&&panelData.archive.length&&!box.childElementCount)box.textContent='Совпадений в архиве нет.';
+}
+function beginPreview(id,fromPanel){
+ if(preview)endPreview(false);
+ const snap=id?archiveFor(id):null;if(id&&!snap)return;
+ preview={snap,fromPanel,save:{starts,results,objects,current,layer,tourValue,edit}};
+ archiveMapCard=snap?(snap.mapCard||{name:maps[PRIMARY_MAP].name,description:'',files:[]}):null;
+ edit=false;show(PRIMARY_MAP);
+ if(snap){
+  ({starts,results,objects}=structuredClone(snap));layer='owned';tourValue=snap.round.id;
+ }
+ edit=false;brush='off';closeOrganizer();
+ for(const el of ['open-organizer','edit-toggle'])$(el).hidden=true;
+ if(snap){$('tour').disabled=true;buttons.forEach(b=>b.disabled=true);}
+ $('player-label').textContent=snap?'Архив · тур '+snap.round.id+' · только просмотр':'Просмотр как игрок · без правок';
+ $('player-bar').hidden=false;refresh();renderPublic();location.hash=snap?'map':'player-bar';
+}
+function endPreview(returnPanel){
+ const p=preview;if(!p)return;
+ ({starts,results,objects,layer,tourValue,edit}=p.save);preview=null;archiveMapCard=null;
+ show(p.save.current);for(const el of ['open-organizer','edit-toggle'])$(el).hidden=false;
+ $('tour').disabled=false;buttons.forEach(b=>b.disabled=false);$('player-bar').hidden=true;refresh();renderPublic();
+ if(returnPanel&&p.fromPanel){openOrganizer();panelSection(p.snap?'archive':null);}
+ else if(returnPanel)location.hash='map';syncDirect();
+}
+
+// Боковая панель, участники, журнал и фильтр боёв
+let organizerMode=canEdit;
+function syncDirect(){document.querySelectorAll('.inline-edit').forEach(b=>b.hidden=!canEdit||!organizerMode||!!preview)}
+let panelInvoker=null;
+function safePanelFocus(el){if(el?.isConnected)el.focus({preventScroll:true});}
+function openOrganizer(){
+ if(!canEdit){openOnlineLogin();return;}
+ if($('organizer').hidden&&document.activeElement?.closest?.('button'))panelInvoker=document.activeElement;
+ $('organizer').hidden=false;$('open-organizer').setAttribute('aria-expanded','true');
+ updateBarOffset();
+ organizerMode=true;syncDirect();
+}
+function closeOrganizer(){dirty=false;$('organizer').hidden=true;$('open-organizer').setAttribute('aria-expanded','false');syncDirect()}
+$('open-organizer').addEventListener('click',()=>{$('organizer').hidden?(openOrganizer(),panelSection(null)):closeOrganizer()});
+// Replace the old dialog listener with the explicit toggle above.
+$('panel-close').onclick=()=>{closeOrganizer();safePanelFocus(panelInvoker||$('open-organizer'));};
+document.querySelectorAll('.inline-edit').forEach(b=>b.onclick=()=>{openOrganizer();panelSection(b.dataset.edit,true)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('territory').open&&!$('organizer').hidden){closeOrganizer();safePanelFocus(panelInvoker||$('open-organizer'))}});
+$('archive-search').addEventListener('input',renderArchive);
+$('my-player').addEventListener('change',renderPublic);
+const resultLabels=['Назначен','Победа А','Победа Б','Ничья'];
+let editingPerson=null,editingGame=null,removePerson=null,removeGame=null,preferredHex=0;
+function freshId(type){return type+'-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2))}
+function applyLegacy(){
+ panelData.people??=[];panelData.matches??=[];panelData.audit??=[];
+ for(const a of panelData.people)a.id??=freshId('p');
+ for(const g of panelData.matches){
+  g.id??=freshId('g');
+  g.aId??=panelData.people.find(p=>p.name===g.a&&p.side==='A')?.id||'';
+  g.bId??=panelData.people.find(p=>p.name===g.b&&p.side==='B')?.id||'';
+  g.hex??=0;
+  if(!resultLabels.includes(g.result))g.result='Назначен';
+ }
+}
+window.mapAudit=old=>{
+ const previous=JSON.parse(old);
+ const affected=grid.filter(t=>[starts,results,objects].some((entry,i)=>entry[t.id]!==previous[i][t.id])).map(t=>numberOf(t.id));
+ if(!affected.length)return;
+ audit('Изменена карта','Гексы '+affected.join(', '));storePanel();
+};
+function battlesThrough(tour){
+ const latest=new Map();
+ for(const round of panelData.rounds.filter(r=>r.id<=tour)){
+  for(const game of panelData.matches.filter(game=>game.tour===round.id)){
+   const winner=game.result==='Победа А'?1:game.result==='Победа Б'?2:0;
+   if(winner&&byId.has(game.hex))latest.set(game.hex,winner);
+  }
+  for(const [id,side] of Object.entries(panelData.territoryOverrides?.[round.id]??{})){
+   if(byId.has(+id)&&[0,1,2].includes(side))latest.set(+id,side);
+  }
+ }
+ return latest;
+}
+function audit(action,detail){
+ panelData.audit.push({at:new Date().toISOString(),actor:boot.account?.login,action,detail});
+ if(panelData.audit.length>500)panelData.audit.splice(0,panelData.audit.length-500);
+}
+function tallyChanges(action,detail){
+ audit(action,detail);
+ const ok=storePanel();
+ renderPublic();
+ return ok;
+}
+function describeGame(g){
+ return (g.hex?'Гекс '+numberOf(g.hex)+' · ':'Гекс не указан · ')+g.a+' против '+g.b+' · '+g.result;
+}
+function battleTarget(source){
+ const box=$('tile-battle');
+ if(!box)return;
+ const list=visibleSnapshot?.matches??panelData.matches;
+ const g=list.find(g=>g.tour===tourValue&&g.hex===source);
+ box.textContent=g?'Тур '+tourValue+': '+g.a+' против '+g.b+' · '+g.result:'';
+ $('tile-pair').hidden=!edit||!!preview||!!getRound(tourValue)?.closed;
+ $('tile-pair').textContent=g?'Редактировать пару за этот гекс':'Назначить бой за этот гекс';
+ $('tile-pair').onclick=()=>{
+  if(!edit||preview||!byId.has(source)||getRound(tourValue)?.closed)return;
+  editingGame=g?.id||null;preferredHex=source;
+  $('territory').close();openOrganizer();panelSection('matches',true);
+ };
+}
+function formatExtra(kind){
+ if(kind==='people'){
+  const picked=panelData.people.find(p=>p.id===editingPerson);
+  const rows=panelData.people.filter(p=>!p.removed).map(p=>'<div class="manage-row"><span><strong>'+escHTML(p.name)+'</strong> · '+p.side+'</span><div class="panel-actions"><button type="button" class="btn" data-person-edit="'+escHTML(p.id)+'">Изменить</button><button type="button" class="btn" data-person-delete="'+escHTML(p.id)+'">'+(removePerson===p.id?'Подтвердить скрытие':'Скрыть')+'</button></div></div>').join('');
+  return '<h3>Участники</h3><p class="note">Удаление из состава не стирает сыгранные матчи.</p><form id="people-form"><label>Имя или ник <input id="people-name" maxlength="60" required value="'+escHTML(picked?.name)+'"></label><label>Сторона <select id="people-side"><option value="A">А · синяя</option><option value="B" '+(picked?.side==='B'?'selected':'')+'>Б · оранжевая</option></select></label><div class="panel-actions"><button class="btn primary">'+(picked?'Сохранить участника':'Добавить участника')+'</button>'+(picked?'<button type="button" class="btn" id="people-cancel">Отмена</button>':'')+'</div></form><hr>'+ (rows||'<p class="note">Участников нет.</p>');
+ }
+ const g=panelData.matches.find(x=>x.id===editingGame&&x.tour===tourValue);
+ const option=(value,label,selected)=>'<option value="'+escHTML(value)+'"'+(selected?' selected':'')+'>'+escHTML(label)+'</option>';
+ const playerOptions=side=>{
+  const which=side==='A'?'a':'b',id=g?.[which+'Id'];
+  const list=panelData.people.filter(p=>(!p.removed&&p.side===side)||p.id===id);
+  if(g?.[which]&&!list.some(p=>p.id===id))list.push({id:'legacy-'+which,name:g[which],removed:true});
+  return list.map(p=>option(p.id,p.name+(p.removed?' (вне состава)':''),p.id===id||p.id==='legacy-'+which)).join('');
+ };
+ const locked=!canChangeRound(tourValue);
+ const visible=panelData.matches.filter(x=>x.tour===tourValue);
+ const rows=visible.map(x=>'<div class="manage-row"><span>'+escHTML(describeGame(x))+'</span>'+(!locked?'<div class="panel-actions"><button type="button" class="btn" data-game-edit="'+escHTML(x.id)+'">✎ Изменить / итог</button><button type="button" class="btn" data-game-delete="'+escHTML(x.id)+'">'+(removeGame===x.id?'Подтвердить скрытие':'Скрыть')+'</button></div>':'')+'</div>').join('');
+ const form=locked?'<p class="note">Тур закрыт. Записи доступны только для просмотра.</p>':
+  '<form id="games-form"><h4>'+(g?'Редактировать запись':'Назначить бой 1 на 1')+'</h4><label>Гекс <select id="game-hex"><option value="">Выбери гекс</option>'+grid.map(t=>option(t.id,'Гекс '+numberOf(t.id),t.id===(g?.hex||preferredHex))).join('')+'</select></label><div class="panel-row"><label>Игрок А <select id="game-a" required><option value="">Выбери игрока</option>'+playerOptions('A')+'</select></label><label>Игрок Б <select id="game-b" required><option value="">Выбери игрока</option>'+playerOptions('B')+'</select></label></div>'+(g||getRound(tourValue)?.closed?'<label>Результат <select id="game-result">'+resultLabels.filter(r=>!getRound(tourValue)?.closed||r!=='Назначен').map(r=>option(r,r,g?.result===r)).join('')+'</select></label>':'<p class="note">Сначала сохрани пару. После игры открой её и выбери победителя.</p>')+
+  '<div class="panel-actions"><button class="btn primary">'+(g?'Сохранить запись':'Назначить бой')+'</button>'+(g?'<button class="btn" type="button" id="game-cancel">Отмена</button>':'')+'</div></form>';
+ return '<h3>Пары и результаты</h3><label>Тур <select id="games-tour">'+tourOptions(tourValue)+'</select></label><div class="match-rows">'+(rows||'<p class="note">В этом туре пока нет пар.</p>')+'</div>'+form+
+  '<p><button class="btn" id="games-people">Перейти к участникам</button></p>';
+}
+function wireExtra(kind,msg){
+ const reset=()=>{editingGame=null;preferredHex=0;removeGame=null};
+ const refreshPane=(message,ok=true)=>{panelSection(kind);$('panel-msg').textContent=ok?message:message+' Браузер не записал изменение на диск.'};
+ if(kind==='people'){
+  $('people-cancel')?.addEventListener('click',()=>{editingPerson=null;panelSection(kind)});
+  $('panel-content').querySelectorAll('[data-person-edit]').forEach(b=>b.onclick=()=>{editingPerson=b.dataset.personEdit;removePerson=null;panelSection(kind,true)});
+  $('panel-content').querySelectorAll('[data-person-delete]').forEach(b=>b.onclick=()=>{
+   const id=b.dataset.personDelete,p=panelData.people.find(x=>x.id===id);
+   if(!p||p.removed)return;
+   if(panelData.matches.some(g=>g.result==='Назначен'&&!getRound(g.tour)?.closed&&(g.aId===id||g.bId===id))){msg('У игрока есть назначенные бои. Сначала замени его в паре или удали пару.');return}
+   if(removePerson!==id){removePerson=id;refreshPane('Подтверди удаление из состава. Сыгранные бои останутся в журнале.');return}
+   p.removed=true;editingPerson=null;removePerson=null;
+   refreshPane('Участник удалён из состава.',tallyChanges('Участник удалён из состава',p.name));
+  });
+  $('people-form').onsubmit=e=>{
+   e.preventDefault();const name=$('people-name').value.trim(),side=$('people-side').value;
+   if(!name||!['A','B'].includes(side)||panelData.people.some(p=>p.id!==editingPerson&&!p.removed&&p.name.toLowerCase()===name.toLowerCase())){msg('Укажи новый непустой ник.');return}
+   const old=panelData.people.find(p=>p.id===editingPerson&&!p.removed);
+   if(old&&old.side!==side&&panelData.matches.some(g=>g.result==='Назначен'&&!getRound(g.tour)?.closed&&(g.aId===old.id||g.bId===old.id))){msg('Сначала замени участника в его назначенных боях.');return}
+   const detail=old?(old.name+' → '+name+' · '+side):name+' · '+side;
+   if(old){
+    old.name=name;old.side=side;
+    for(const g of panelData.matches)if(g.result==='Назначен'&&!getRound(g.tour)?.closed){
+     if(g.aId===old.id)g.a=name;
+     if(g.bId===old.id)g.b=name;
+    }
+   }else panelData.people.push({id:freshId('p'),name,side});
+   editingPerson=null;removePerson=null;
+   refreshPane(old?'Участник обновлён.':'Участник добавлен.',tallyChanges(old?'Участник изменён':'Участник добавлен',detail));
+  };
+ }
+ if(kind==='matches'){
+  $('games-people').onclick=()=>panelSection('people');
+  $('games-tour').onchange=()=>{
+   tourValue=+$('games-tour').value;reset();renderPublic();panelSection(kind);
+  };
+  $('game-cancel')?.addEventListener('click',()=>{reset();panelSection(kind)});
+  $('panel-content').querySelectorAll('[data-game-edit]').forEach(b=>b.onclick=()=>{
+   editingGame=b.dataset.gameEdit;preferredHex=0;removeGame=null;panelSection(kind,true);
+  });
+  $('panel-content').querySelectorAll('[data-game-delete]').forEach(b=>b.onclick=()=>{
+   const id=b.dataset.gameDelete,g=panelData.matches.find(x=>x.id===id);
+   if(!g||!canChangeRound(g.tour))return;
+   if(removeGame!==id){removeGame=id;refreshPane('Подтверди удаление. Если был выбран победитель, карта пересчитается.');return}
+   panelData.matches=panelData.matches.filter(x=>x.id!==id);reset();
+   refreshPane('Запись удалена. Карта пересчитана.',tallyChanges('Удалена запись тура '+g.tour,describeGame(g)));
+  });
+  const form=$('games-form');
+  if(!form)return;
+  form.onsubmit=e=>{
+   e.preventDefault();const tour=tourValue,old=panelData.matches.find(x=>x.id===editingGame&&x.tour===tour);
+   if(!canChangeRound(tour)){msg('Открой тур на исправление в календаре.');return}
+   const hex=+$('game-hex').value,result=$('game-result')?.value||'Назначен';
+   if((!hex&&!old?.id)||(!hex&&old?.hex)|| (hex&&!byId.has(hex))){msg('Выбери гекс на карте.');return}
+   function resolve(which,side){
+    const val=$('game-'+which).value,oldId=old?.[which+'Id'];
+    const p=panelData.people.find(x=>x.id===val);
+    if(p&&!p.removed&&p.side===side)return {id:p.id,name:p.name};
+    if(old?.[which]&&(val===oldId||val==='legacy-'+which))return {id:oldId||'',name:old[which]};
+    return null;
+   }
+   const a=resolve('a','A'),b=resolve('b','B');
+   if(!a||!b||(a.id&&a.id===b.id)||a.name===b.name){msg('Выбери двух разных игроков, по одному от каждой стороны.');return}
+   if(hex&&panelData.matches.some(g=>g.tour===tour&&g.id!==old?.id&&g.hex===hex)){msg('За этот гекс уже назначен бой в этом туре.');return}
+   if(panelData.matches.some(g=>g.tour===tour&&g.id!==old?.id&&[a,b].some(p=>(p.id&&[g.aId,g.bId].includes(p.id))||[g.a,g.b].includes(p.name)))){msg('Один из игроков уже записан в этом туре.');return}
+   if(!resultLabels.includes(result))return;
+   if(getRound(tour).closed&&result==='Назначен'){msg('Для закрытого тура укажи итог матча.');return}
+   const update={id:old?.id||freshId('g'),tour,hex,aId:a.id,bId:b.id,a:a.name,b:b.name,result};
+   const previous=old?describeGame(old):'';
+   if(old)Object.assign(old,update);else panelData.matches.push(update);
+   if(old)layer='owned';
+   reset();
+   refreshPane(old?'Запись сохранена. Владение пересчитано.':'Пара назначена. Владение пока не меняется.',tallyChanges(old?'Изменена запись тура '+tour:'Назначен бой тура '+tour,previous?(previous+' → '+describeGame(update)):describeGame(update)));
+  };
+ }
+}
+function matchList(games,order,player=''){
+ const list=document.createElement('ol');list.className='campaign-match-list';
+ for(const game of games){
+  const card=document.createElement('li');card.className='campaign-match-card';
+  const heading=document.createElement('div'),number=document.createElement('strong'),hex=document.createElement('span');
+  heading.className='campaign-match-heading';number.textContent='Матч '+order.get(game);
+  hex.className='campaign-match-hex';hex.textContent=game.hex?'Гекс '+numberOf(game.hex):'Гекс не назначен';heading.append(number,hex);
+  const players=document.createElement('div'),nameA=document.createElement('b'),vs=document.createElement('span'),nameB=document.createElement('b');
+  players.className='campaign-match-players';nameA.className='match-side-a';nameA.textContent=game.a;
+  vs.textContent='против';nameB.className='match-side-b';nameB.textContent=game.b;players.append(nameA,vs,nameB);
+  const result=document.createElement('p');result.className='campaign-match-result';
+  const winner=game.result==='Победа А'?names[1]:game.result==='Победа Б'?names[2]:'';
+  result.textContent=winner?'Победа · '+winner:(game.result||'Назначен');
+  card.append(heading,players);
+  if(player){
+   const opponent=document.createElement('p');opponent.textContent='Соперник: '+(game.a===player?game.b:game.a);card.append(opponent);
+  }
+  card.append(result);list.append(card);
+ }
+ return list;
+}
+function renderJournal(){
+ const journal=$('journal-list'),summary=$('match-note');
+ const games=(visibleSnapshot?.matches??panelData.matches).filter(game=>game.tour===tourValue);
+ const order=new Map(games.map((game,index)=>[game,index+1]));
+ const picker=$('my-player'),who=picker.value;
+ const participants=[...new Set(games.flatMap(game=>[game.a,game.b]))].sort((a,b)=>a.localeCompare(b,'ru'));
+ picker.replaceChildren(new Option('Все участники этого тура',''),...participants.map(name=>new Option(name,name)));
+ if(participants.includes(who))picker.value=who;
+ const selected=games.filter(game=>!picker.value||game.a===picker.value||game.b===picker.value);
+ journal.replaceChildren(games.length?matchList(games,order):'Тур '+tourValue+': записей пока нет.');
+ summary.replaceChildren(selected.length?matchList(selected,order,picker.value):'Тур '+tourValue+': подходящих пар пока нет.');
+}
+function exportRound(){
+ const r=getRound(roundId);if(!r)return;
+ const saved=archiveFor(r.id);
+ const data=saved||{round:r,people:panelData.people,matches:panelData.matches.filter(x=>x.tour===r.id),starts,results,objects,battleOwners:Object.fromEntries(battlesThrough(r.id)),gridVersion:2,mapCard:activeMapData(),rules:liveFor('rules',r.id),missions:missionsAt(r.id)};
+ const blob=new Blob([JSON.stringify({format:'ordos-demo-round',version:1,data},null,2)],{type:'application/json'});
+ const link=document.createElement('a'),url=URL.createObjectURL(blob);
+ link.href=url;link.download='rubezh-tour-'+r.id+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+
+$('organizer').querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>panelSection(activePanel===b.dataset.panel?null:b.dataset.panel,true));
+$('panel-map').onclick=()=>{closeOrganizer();edit=true;brush='off';refresh();location.hash='map';syncDirect();};
+$('editor-back').onclick=()=>{edit=false;brush='off';refresh();openOrganizer();panelSection(null)};
+$('player-open').onclick=()=>beginPreview(null,true);
+$('player-back').onclick=()=>endPreview(true);
+$('tour').addEventListener('change',()=>{const chosen=+$('tour').value;if(getRound(chosen)?.closed){
+ if(canEdit&&!preview){tourValue=roundId=chosen;renderPublic();openOrganizer();panelSection('rounds');return;}
+ }if((!canEdit||preview)&&!publicTours().has(chosen)){renderPublic();return;}tourValue=chosen;editingGame=null;removeGame=null;preferredHex=0;renderPublic();if(activePanel==='matches'&&!$('organizer').hidden)panelSection('matches')});
+
+// Редактирование отдельных карточек и список участников
+const cardNodes=[...document.querySelectorAll('[data-card-copy]')];
+const originalCopy=Object.fromEntries(cardNodes.map(x=>[x.dataset.cardCopy,x.textContent.trim()]));
+const keyForObject={'Крепость':'fort-text','Руины':'ruins-text','Врата Царств':'gate-text','Место Силы':'power-text'};
+const editorNames={'matches-text':'Матчи','attack-text':'Атака и оборона','territory-text':'Территории','fort-text':'Крепость','ruins-text':'Руины','gate-text':'Врата Царств','power-text':'Место Силы'};
+panelData.cardCopy??={};
+function updateBarOffset(){
+ const rect=document.querySelector('header.bar').getBoundingClientRect();
+ document.documentElement.style.setProperty('--bar-offset',Math.max(0,rect.bottom)+'px');
+}
+window.addEventListener('scroll',()=>{if(!$('organizer').hidden)updateBarOffset()},{passive:true});
+window.addEventListener('resize',updateBarOffset);
+function displayCopy(key){
+ const source=visibleSnapshot?(visibleSnapshot.cardCopy??{}):panelData.cardCopy;
+ return Object.hasOwn(source,key)?source[key]:(originalCopy[key]??'');
+}
+function renderCardCopies(){
+ for(const p of cardNodes){p.textContent=displayCopy(p.dataset.cardCopy);p.hidden=!p.textContent;}
+}
+function openCardEditor(key){
+ if(!organizerMode||preview||!Object.hasOwn(originalCopy,key))return;
+ activePanel='card:'+key;
+ document.querySelectorAll('#organizer [data-panel]').forEach(x=>x.setAttribute('aria-expanded','false'));
+ const content=$('panel-content');content.hidden=false;
+ content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+editorNames[key]+'</h3><p class="note">Здесь меняется именно текст карточки. Правила подсчёта и результаты боёв не меняются.</p><form id="card-edit-form"><label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(displayCopy(key))+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить текст</button><button class="btn" type="button" id="card-clear">Убрать текст</button></div></form><p id="panel-msg" role="status"></p></div>';
+ $('panel-back').onclick=()=>panelSection(null);
+ const set=v=>{
+   const y=window.scrollY,x=window.scrollX;
+   panelData.cardCopy[key]=v;renderCardCopies();
+   window.scrollTo({top:y,left:x,behavior:'instant'});
+   $('panel-msg').textContent=storePanel()?(v?'Текст сохранён.':'Текст убран. Карточка и возможность редактирования остались.'):'Применено, но не сохранится после закрытия браузера.';
+ };
+ $('card-edit-form').onsubmit=e=>{e.preventDefault();set($('card-new').value.trim())};
+ $('card-clear').onclick=()=>{$('card-new').value='';set('')};
+ revealEditor($('card-edit-form'),$('card-new'));
+}
+document.querySelectorAll('[data-edit-card]').forEach(b=>b.onclick=()=>{openOrganizer();panelSection('card:'+b.dataset.editCard)});
+function renderRosters(){
+ $('roster-title-a').textContent=names[1];$('roster-title-b').textContent=names[2];
+ const list=(visibleSnapshot?(visibleSnapshot.people??[]):panelData.people).filter(p=>!p.removed);
+ for(const [side,id] of [['A','roster-a'],['B','roster-b']]){
+  const el=$(id);el.replaceChildren();const group=list.filter(p=>p.side===side);
+  if(!group.length){el.textContent='Пока никого нет';continue}
+  const ul=document.createElement('ul');
+  for(const p of group){const li=document.createElement('li');li.textContent=p.name;ul.append(li);}
+  el.append(ul);
+ }
+ $('roster-tip').hidden=!!preview;
+}
+
+const FILE_LIMIT=10*1024*1024, MISSION_TOTAL=30*1024*1024, FILE_COUNT=8;
+const acceptMissionExtensions=/\.(?:png|jpe?g|gif|webp|avif|heic|heif|pdf|docx?|xlsx)$/i;
+let missionSaving=false;
+async function storeMissionFiles(files){
+ for(const [id,entry] of files){
+  let bytes;
+  try{bytes=await entry.bytes;}
+  catch{throw Error('Не удалось прочитать «'+entry.name+'». Выбери файл заново.');}
+  let response;
+  try{response=await apiFetch('/api/files/'+encodeURIComponent(id),{method:'PUT',body:bytes});}
+  catch{throw Error('Нет связи с сервером при загрузке «'+entry.name+'».');}
+  if(!response.ok){
+   const details=await response.json().catch(()=>({}));
+   throw Error('«'+entry.name+'»: '+(details.error||'ошибка загрузки')+' (HTTP '+response.status+').');
+  }
+  files.delete(id);
+ }
+}
+async function downloadMissionFile(entry){
+ const response=await apiFetch('/api/files/'+encodeURIComponent(entry.id));
+ if(!response.ok)throw Error('Вложение недоступно.');
+ const url=URL.createObjectURL(await response.blob());
+ const a=document.createElement('a');a.href=url;a.download=entry.name;
+ document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}
+const friendlySize=n=>n>=1024*1024?(n/(1024*1024)).toLocaleString('ru',{maximumFractionDigits:1})+' МБ':Math.ceil(n/1024)+' КБ';
+function renderDownloadList(sectionId,listId,statusId,list){
+ const section=$(sectionId),box=$(listId),status=$(statusId);
+ section.hidden=!list.length;fillDownloadList(box,status,list);
+}
+async function renderOfficePreview(out,entry){
+ try{
+  const response=await apiFetch('/api/files/'+encodeURIComponent(entry.id)+'?preview=office');
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  out.replaceChildren();
+  for(const src of data.images){
+   const image=document.createElement('img');image.className='mission-attachment-preview';
+   image.alt=entry.name;image.src=src;out.append(image);
+  }
+  for(const line of data.text.filter(Boolean)){
+   const paragraph=document.createElement('p');paragraph.textContent=line;out.append(paragraph);
+  }
+  for(const sheet of data.sheets){
+   const title=document.createElement('strong');title.textContent=sheet.name;
+   const table=document.createElement('table');
+   for(const values of sheet.rows){
+    const row=table.insertRow();
+    for(const value of values)row.insertCell().textContent=value;
+   }
+   out.append(title,table);
+  }
+  if(!out.childElementCount)out.textContent='В документе нет данных для предпросмотра.';
+ }catch{out.textContent='Предпросмотр недоступен. Файл можно скачать.';}
+}
+async function loadInline(el,entry){
+ try{const r=await apiFetch('/api/files/'+encodeURIComponent(entry.id)+'?preview=1');
+ if(!r.ok||!el.isConnected)return;const b=await r.blob();if(!el.isConnected)return;
+ const mime=b.type;if(!/^image\/(?:png|jpeg|gif|webp|avif)$/.test(mime)&&mime!=='application/pdf')return;
+ const url=URL.createObjectURL(b);el.src=url;setTimeout(()=>URL.revokeObjectURL(url),120000);
+ }catch{el.remove();}
+}
+function fillDownloadList(box,status,list,showImages=false){
+ box.replaceChildren();status.textContent='';
+ for(const entry of list){
+  const item=document.createElement('li'),b=document.createElement('button');
+  b.type='button';b.className='btn';b.textContent='Скачать '+entry.name+' · '+friendlySize(entry.size);
+  b.onclick=async()=>{
+   b.disabled=true;
+   try{await downloadMissionFile(entry);status.textContent=''}
+   catch{status.textContent='Не удалось скачать «'+entry.name+'». Проверь, доступно ли вложение для этого тура.'}
+   finally{b.disabled=false}
+  };
+  if(showImages&&/\.pdf$/i.test(entry.name)){
+   const preview=document.createElement('iframe');preview.title=entry.name;
+   preview.className='mission-document-preview';preview.loading='lazy';
+   void loadInline(preview,entry);
+   item.append(preview);
+  }
+  if(showImages&&/\.(?:png|jpe?g|gif|webp|avif)$/i.test(entry.name)){
+   const img=document.createElement('img');img.className='mission-attachment-preview';
+   img.loading='lazy';img.alt=entry.name;
+   void loadInline(img,entry);
+   img.onerror=()=>img.remove();item.append(img);
+  }
+  if(showImages&&/\.(?:docx|xlsx)$/i.test(entry.name)){
+   const preview=document.createElement('details');preview.open=true;
+   preview.className='office-preview';
+   const label=document.createElement('summary');label.textContent='Содержимое '+entry.name;
+   const content=document.createElement('div');content.textContent='Загружаю предпросмотр…';
+   preview.append(label,content);item.append(preview);void renderOfficePreview(content,entry);
+  }
+  item.append(b);box.append(item);
+ }
+}
+function revealEditor(anchor,field=anchor){
+ const panel=$('organizer');
+ if(!anchor||!field||panel.hidden)return;
+ const panelTop=panel.getBoundingClientRect().top;
+ const before=anchor.getBoundingClientRect().top;
+ panel.scrollTop+=before-panelTop-14;
+ safePanelFocus(field);
+}
+function formatFilePicker(prefix,title){
+ return '<fieldset class="file-picker"><legend>'+escHTML(title)+'</legend><label>Добавить файлы <input id="'+prefix+'-input" type="file" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.heic,.heif,.pdf,.doc,.docx,.xlsx"></label><p class="note">Фото, PDF, Word или Excel. До 10 МБ на файл, до 30 МБ на версию.</p><ul id="'+prefix+'-selected"></ul><p id="'+prefix+'-file-status" role="status"></p></fieldset>';
+}
+function formatMissionPicker(){return formatFilePicker('mission','Вложения миссии')}
+function mountFilePicker(prefix,initial){
+ const list=[...(initial||[])],queue=new Map(), input=$(prefix+'-input'), status=$(prefix+'-file-status'), box=$(prefix+'-selected');
+ function redraw(){
+  box.replaceChildren();
+  if(!list.length){const li=document.createElement('li');li.textContent='Файлы не прикреплены.';box.append(li)}
+  for(const entry of list){
+   const li=document.createElement('li'), label=document.createElement('span'), b=document.createElement('button');
+   label.textContent=entry.name+' · '+friendlySize(entry.size);b.type='button';b.className='btn';b.textContent='Убрать';b.setAttribute('aria-label','Убрать '+entry.name);
+   b.onclick=()=>{const k=list.indexOf(entry);if(k>=0)list.splice(k,1);queue.delete(entry.id);redraw()};
+   li.append(label,b);box.append(li);
+  }
+ }
+ redraw();
+ input.onchange=()=>{
+  const skipped=[];
+  for(const file of input.files){
+   const name=file.name.replace(/[\x00-\x1f\x7f]/g,'').trim();
+   if(!acceptMissionExtensions.test(name)||!file.size){skipped.push(name+': неподдерживаемый тип или пустой файл');continue}
+   if(file.size>FILE_LIMIT){skipped.push(name+': больше 10 МБ');continue}
+   if(list.filter(x=>x.name!==name).length>=FILE_COUNT||list.filter(x=>x.name!==name).reduce((n,r)=>n+r.size,0)+file.size>MISSION_TOTAL){skipped.push(name+': превышен лимит версии');continue}
+   const previous=list.findIndex(x=>x.name===name);
+   if(previous>=0){queue.delete(list[previous].id);list.splice(previous,1)}
+   const id=freshId('mission-file');
+   // Read the selected file before an editor can change its on-disk contents.
+   const bytes=file.arrayBuffer();bytes.catch(()=>{});
+   list.push({id,name,size:file.size});queue.set(id,{name,bytes});
+  }
+  input.value='';redraw();status.textContent=skipped.join('. ');
+ };
+ return {list,queue,status};
+}
+function wireContentEditor(kind,version,seed,msg){
+ const form=$('content-editor'),picker=mountFilePicker('rules',seed?.files);
+ let saving=false;
+ async function commit(publish){
+  if(saving||!form.reportValidity())return;
+  const f={title:$('draft-title').value.trim(),text:$('draft-text').value.trim(),from:+$('draft-from').value,files:[...picker.list]};
+  if(!f.title||(!f.text&&!f.files.length)){msg('Введи название и текст или прикрепи файл.');return}
+  if(!getRound(f.from)){msg('Выбери тур.');return}
+  const controls=[...form.querySelectorAll('button,input,textarea,select')];
+  saving=true;controls.forEach(control=>control.disabled=true);
+  try{
+   await storeMissionFiles(picker.queue);
+   const oldDraft=version.draft,oldLive=version.live;
+   if(publish){version.live=[...oldLive,{...f,rev:oldLive.length+1}];version.draft=null;}
+   else version.draft=f;
+   if(!storePanel()){
+    version.draft=oldDraft;version.live=oldLive;
+    throw Error('Сервер не сохранил регламент. Обнови страницу и повтори.');
+   }
+   if(publish){panelSection(kind);renderPublic();}
+   msg(publish?'Регламент опубликован с тура '+f.from+'.':'Черновик регламента сохранён.');
+  }catch(error){msg(error.message||'Не удалось сохранить регламент.');}
+  finally{saving=false;controls.forEach(control=>control.disabled=false);}
+ }
+ form.onsubmit=e=>{e.preventDefault();void commit(false);};
+ $('draft-publish').onclick=()=>void commit(true);
+}
+function mapRecord(i){
+ const base=maps[i],opts=mapPrefs[i]||{};
+ if(!base)return null;
+ return {name:opts.name??base.name,description:opts.description??'',files:opts.files||[],removed:i!==PRIMARY_MAP&&opts.removed===true};
+}
+function activeMapData(){
+ const {name,description,files}=mapRecord(PRIMARY_MAP);
+ return {name,description,files};
+}
+function displayMapCard(i){
+ const data=archiveMapCard||visibleSnapshot?.mapCard||mapRecord(i);
+ if(!data)return;
+ $('style-name').textContent=data.name;
+ const note=$('map-description');
+ note.textContent=data.description||'';note.hidden=!data.description;
+ renderDownloadList('map-files','map-downloads','map-download-status',data.files||[]);
+ for(const [index,b] of buttons.entries()){
+  const m=mapRecord(index);
+  b.hidden=m.removed;b.querySelector('span').textContent=String(index+1).padStart(2,'0')+' '+m.name;
+ }
+}
+let editMap=null,removeMap=null,mapSaving=false;
+function mapManager(){
+ const rows=[],removed=[];
+ maps.forEach((base,i)=>{
+  const m=mapRecord(i);
+  if(m.removed){
+   removed.push('<div class="manage-row"><span>'+escHTML(m.name)+'</span><button type="button" class="btn" data-map-restore="'+i+'">Вернуть</button></div>');
+   return;
+  }
+  rows.push('<div class="manage-row"><span><strong>'+escHTML(m.name)+'</strong>'+(i===PRIMARY_MAP?' · карта игроков':' · вариант для организатора')+'</span><div class="panel-actions"><button type="button" class="btn" data-map-edit="'+i+'">Изменить</button>'+(i!==PRIMARY_MAP?'<button type="button" class="btn" data-map-delete="'+i+'">'+(removeMap===i?'Подтвердить удаление':'Удалить из списка')+'</button>':'')+'</div></div>');
+ });
+ const m=editMap===null?null:mapRecord(editMap);
+ const form=m&&!m.removed?'<form id="map-edit-form"><h4>Редактирование карты</h4><label>Название <input id="map-edit-name" required maxlength="80" value="'+escHTML(m.name)+'"></label><label>Описание <textarea id="map-edit-description" maxlength="4000" rows="4">'+escHTML(m.description)+'</textarea></label>'+formatFilePicker('map','Файлы с описанием карты')+'<div class="panel-actions"><button type="submit" class="btn primary">Сохранить карту</button><button type="button" class="btn" id="map-edit-cancel">Отмена</button></div></form>':'';
+ return '<h3>Управление картами</h3><form id="side-names"><label>Название стороны А <input name="a" maxlength="60" required value="'+escHTML(names[1])+'"></label><label>Название стороны Б <input name="b" maxlength="60" required value="'+escHTML(names[2])+'"></label><button class="btn">Сохранить названия сторон</button></form><p class="note">Игрокам показывается только основная карта. Остальные можно сохранить для сравнения или убрать из списка. Сетка и архивы при этом не меняются.</p>'+form+rows.join('')+(removed.length?'<details><summary>Удалённые из списка · '+removed.length+'</summary>'+removed.join('')+'</details>':'');
+}
+function wireMapManager(msg,autoFocus){
+ const box=$('panel-content');
+ const sideForm=$('side-names');
+ sideForm.onsubmit=e=>{
+  e.preventDefault();
+  const values=[...new FormData(sideForm).values()].map(v=>v.trim());
+  if(values.some(v=>!v)||values[0].toLocaleLowerCase()===values[1].toLocaleLowerCase()){msg('Введи два разных названия.');return;}
+  const old=panelData.sideNames;panelData.sideNames=values;
+  if(!storePanel()){panelData.sideNames=old;msg('Сервер не сохранил названия.');return;}
+  renderPublic();msg('Названия сторон сохранены.');
+ };
+ const update=(action,i,m,message)=>{
+  const previous=mapPrefs[i];
+  mapPrefs[i]=m;
+  if(!storePanel()){
+   if(previous===undefined)delete mapPrefs[i];else mapPrefs[i]=previous;
+   msg('Сервер не сохранил изменения. Проверь вход организатора и обнови страницу.');
+   return false;
+  }
+  audit(action,m.name);storePanel();
+  show(current);
+  panelSection('maps');$('panel-msg').textContent=message;
+  return true;
+ };
+ box.querySelectorAll('[data-map-edit]').forEach(b=>b.onclick=()=>{
+  editMap=+b.dataset.mapEdit;removeMap=null;panelSection('maps',true);
+ });
+ box.querySelectorAll('[data-map-delete]').forEach(b=>b.onclick=()=>{
+  const i=+b.dataset.mapDelete,m=mapRecord(i);
+  if(i===PRIMARY_MAP||!m||m.removed)return;
+  if(removeMap!==i){removeMap=i;editMap=null;panelSection('maps');$('panel-msg').textContent='Подтверди удаление из списка. Карту можно вернуть.';return}
+  removeMap=null;editMap=null;
+  update('Карта убрана из списка',i,{...m,removed:true},'Карта убрана. Снимки туров не изменены.');
+ });
+ box.querySelectorAll('[data-map-restore]').forEach(b=>b.onclick=()=>{
+  const i=+b.dataset.mapRestore,m=mapRecord(i);if(!m?.removed)return;
+  update('Карта возвращена',i,{...m,removed:false},'Карта снова доступна организатору.');
+ });
+ const form=$('map-edit-form');
+ if(!form)return;
+ const i=editMap,m=mapRecord(i);
+ const picker=mountFilePicker('map',m.files);
+ if(autoFocus)revealEditor(form,$('map-edit-name'));
+ $('map-edit-cancel').onclick=()=>{editMap=null;panelSection('maps')};
+ form.onsubmit=async e=>{
+  e.preventDefault();if(mapSaving||!form.reportValidity()||mapRecord(i)?.removed)return;
+  const name=$('map-edit-name').value.trim(),description=$('map-edit-description').value.trim();
+  if(!name){msg('Введи название карты.');return}
+  if(maps.some((_,index)=>index!==i&&!mapRecord(index).removed&&mapRecord(index).name.toLowerCase()===name.toLowerCase())){msg('Карта с таким названием уже есть.');return}
+  const files=[...picker.list],controls=[...form.querySelectorAll('button,input,textarea')];
+  mapSaving=true;controls.forEach(e=>e.disabled=true);picker.status.textContent='Сохраняю…';
+  try{
+   await storeMissionFiles(picker.queue);
+   if(mapRecord(i)?.removed)throw Error('Карта уже убрана из списка.');
+   const oldEdit=editMap;editMap=null;
+   if(!update('Изменена карта',i,{name,description,files,removed:false},'Название, описание и файлы карты сохранены.'))editMap=oldEdit;
+  }catch(error){if(form.isConnected)msg(error.message||'Не удалось сохранить вложения карты на сервере.')}
+  finally{mapSaving=false;if(form.isConnected){controls.forEach(e=>e.disabled=false);picker.status.textContent=''}}
+ };
+}
+
+const baseMissions=JSON.parse($('base-missions').textContent).map((mission,index)=>({...mission,from:index+1}));
+let missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
+if(!missionCatalog.migrated){
+ for(const x of panelData.versions.missions.live)missionCatalog.changes.push({...x,id:'legacy-published'});
+ if(panelData.versions.missions.draft)missionCatalog.drafts['legacy-published']={...panelData.versions.missions.draft};
+ missionCatalog.migrated=true;
+}
+let missionEdit=null,missionDelete=null,missionTour=null;
+function missionsAt(tour,includeHidden=false){
+ const latest=new Map(baseMissions.filter(x=>x.from===tour).map(x=>[x.id,{...x,published:x.from===1}]));
+ for(const x of missionCatalog.changes.filter(x=>x.from===tour).sort((a,b)=>a.from-b.from||a.rev-b.rev))latest.set(x.id,{...(latest.get(x.id)||{}),...x,published:!x.deleted});
+ return [...latest.values()].filter(x=>includeHidden||(!x.deleted&&x.published));
+}
+function historicMissions(snap){
+ if(snap.missions)return snap.missions.filter(mission=>(mission.from??baseMissions.find(base=>base.id===mission.id)?.from??snap.round.id)===snap.round.id);
+ return [...baseMissions.filter(x=>x.from===snap.round.id),...(snap.mission?[{...snap.mission,id:'legacy-published'}]:[])];
+}
+function missionDisplayTour(){
+ if(getRound(missionTour))return missionTour;
+ if(getRound(tourValue)&&!getRound(tourValue).closed)return tourValue;
+ return panelData.rounds.find(x=>!x.closed)?.id??tourValue;
+}
+function missionOpenOptions(selected){return panelData.rounds.map(x=>'<option value="'+x.id+'"'+(x.id===selected?' selected':'')+'>Тур '+x.id+'</option>').join('')}
+function missionManager(){
+ const t=missionDisplayTour(),enabled=!!missionOpenOptions(t);
+ if(!enabled)return '<h3>Миссии</h3><p>Все туры закрыты. Миссии сохранены в архиве. Для изменений добавь новый тур.</p>';
+ const live=missionsAt(t,true),all=panelData.rounds.flatMap(r=>missionsAt(r.id,true)),shown=new Set(all.map(x=>x.id));
+ const rows=all.map(x=>missionRow(x,false)).join('');
+ const drafts=Object.entries(missionCatalog.drafts).filter(([id])=>!shown.has(id)).map(([id,f])=>missionRow({...f,id},true)).join('');
+ let form='';
+ if(missionEdit){
+  const draft=missionCatalog.drafts[missionEdit],current=live.find(x=>x.id===missionEdit),seed=draft||current;
+  const from=draft&&getRound(draft.from)&&!getRound(draft.from).closed?draft.from:t;
+  form='<form id="mission-form"><h4>'+(seed?'Изменить миссию':'Новая миссия')+'</h4><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(seed?.title||'')+'"></label><label>Описание <textarea id="draft-text" maxlength="18000">'+escHTML(seed?.text||'')+'</textarea></label>'+formatFilePicker('mission','Вложения миссии')+'<label>Показать игрокам в туре <select id="draft-from">'+missionOpenOptions(from)+'</select></label><div class="panel-actions"><button class="btn primary" id="draft-publish" type="submit">Опубликовать миссию</button><button class="btn" id="draft-save" type="button">Сохранить черновик</button><button class="btn" id="mission-cancel" type="button">Закрыть форму</button></div><p id="mission-save-status" role="status"></p></form>';
+ }
+ return '<h3>Миссии</h3><label>Список миссий для тура <select id="mission-tour">'+missionOpenOptions(t)+'</select></label><div class="panel-actions"><button class="btn primary" id="mission-new" type="button">+ Добавить миссию</button></div><p class="note">Черновики видны только в редакторе. Удаление не меняет снимки закрытых туров.</p>'+form+'<div id="mission-manage-list">'+(rows||'<p>В этом туре нет опубликованных миссий.</p>')+(drafts?'<h4>Черновики</h4>'+drafts:'')+'</div>';
+}
+function missionRow(x,draftOnly){
+ const id=escHTML(x.id),confirm=missionDelete===x.id&&missionTour===x.from;
+ const hasDraft=missionCatalog.drafts[x.id]?.from===x.from;
+ const publishDisabled=x.published&&!hasDraft?' disabled':'';
+ const hideDisabled=x.published?'':' disabled';
+ return '<div class="manage-row"><span>'+'Тур '+x.from+' · '+escHTML(x.title??x.id)+' · '+(draftOnly?'черновик':x.published?'опубликована':'скрыта')+(draftOnly?'':' '+(missionCatalog.drafts[x.id]?'· есть черновик':''))+'</span><div class="panel-actions"><button type="button" class="btn" data-mission-edit="'+id+'" data-mission-round="'+x.from+'">Изменить</button><button type="button" class="btn" data-mission-publish="'+id+'" data-mission-round="'+x.from+'"'+publishDisabled+'>Опубликовать</button><button type="button" class="btn" data-mission-delete="'+id+'" data-mission-round="'+x.from+'"'+hideDisabled+'>'+(confirm?'Подтвердить скрытие':'Скрыть')+'</button>'+(confirm?'<button type="button" class="btn" id="mission-keep">Отмена</button>':'')+'</div></div>';
+}
+function missionRev(id){return 1+Math.max(0,...missionCatalog.changes.filter(x=>x.id===id).map(x=>x.rev))}
+function missionLog(action,detail){
+ panelData.audit??=[];panelData.audit.push({at:new Date().toISOString(),actor:boot.account?.login,action,detail});
+ if(panelData.audit.length>160)panelData.audit.splice(0,panelData.audit.length-160);
+}
+function missionStore(change,action,detail){
+ const changes=missionCatalog.changes.slice(),drafts={...missionCatalog.drafts},oldAudit=panelData.audit?.slice()||[];
+ change();
+ missionLog(action,detail);
+ if(storePanel())return true;
+ missionCatalog.changes=changes;missionCatalog.drafts=drafts;panelData.audit=oldAudit;
+ return false;
+}
+function wireMissionManager(msg){
+ const tour=$('mission-tour');if(!tour)return;
+ const t=+tour.value;
+ tour.onchange=()=>{missionTour=+tour.value;missionEdit=missionDelete=null;panelSection('missions')};
+ $('mission-new').onclick=()=>openMissionForm(freshId('mission'));
+ const box=$('mission-manage-list');
+ box.querySelectorAll('[data-mission-edit]').forEach(b=>b.onclick=()=>{missionTour=+b.dataset.missionRound;openMissionForm(b.dataset.missionEdit)});
+ $('mission-keep')?.addEventListener('click',()=>{missionDelete=null;panelSection('missions')});
+ box.querySelectorAll('[data-mission-publish]').forEach(button=>button.onclick=()=>{
+  const id=button.dataset.missionPublish,t=+button.dataset.missionRound;
+  const draft=missionCatalog.drafts[id],current=missionsAt(t,true).find(x=>x.id===id);
+  const source=draft?.from===t?draft:current;
+  if(missionSaving||!source||!source.title||!((source.text??'').trim()||source.files?.length)){
+   missionTour=t;openMissionForm(id);return;
+  }
+  if(!missionStore(()=>{
+   const {title,text,files}=source;
+   missionCatalog.changes.push({id,from:t,title,text,files:files??[],rev:missionRev(id),deleted:false});
+   if(draft?.from===t)delete missionCatalog.drafts[id];
+  },'Опубликована миссия',source.title)){msg('Сервер не сохранил публикацию.');return;}
+  missionTour=t;missionEdit=missionDelete=null;
+  panelSection('missions');renderPublic();msg('Миссия опубликована в туре '+t+'.');
+ });
+ box.querySelectorAll('[data-mission-delete]').forEach(b=>b.onclick=()=>{
+  const t=+b.dataset.missionRound,id=b.dataset.missionDelete,current=missionsAt(t,true).find(x=>x.id===id),draft=missionCatalog.drafts[id];
+  if(missionSaving||!current?.published)return;
+  if(missionDelete!==id||missionTour!==t){
+   missionTour=t;missionDelete=id;panelSection('missions');
+   msg(current?'Миссия будет скрыта в туре '+t+'. Черновик этой миссии тоже будет удалён.':'Черновик будет удалён.');
+   revealEditor(Array.from($('mission-manage-list').querySelectorAll('[data-mission-delete]')).find(el=>el.dataset.missionDelete===id));return;
+  }
+  if(!missionStore(()=>{
+   if(current){
+    // Remove this mission from the chosen tour onward, including scheduled versions.
+    missionCatalog.changes=missionCatalog.changes.filter(x=>x.id!==id||x.from!==t);
+    missionCatalog.changes.push({...current,id,from:t,rev:missionRev(id),deleted:true});
+   }
+   delete missionCatalog.drafts[id];
+  },'Удалена миссия',(current||draft).title)){
+   msg('Не удалось сохранить удаление. Проверь доступ к локальному серверу.');revealEditor($('panel-msg'));return;
+  }
+  missionDelete=null;
+  if(missionEdit===id)missionEdit=null;
+  panelSection('missions');renderPublic();
+  msg(current?'Миссия удалена из тура '+t+'. Архив сохранён.':'Черновик удалён.');
+  revealEditor($('panel-msg'));
+ });
+ const form=$('mission-form');if(!form)return;
+ const id=missionEdit,draft=missionCatalog.drafts[id],current=missionsAt(t,true).find(x=>x.id===id);
+ const picker=mountFilePicker('mission',(draft||current)?.files);
+ const status=$('mission-save-status');
+ $('mission-cancel').onclick=()=>{missionEdit=null;panelSection('missions');revealEditor($('mission-new'))};
+ async function save(publish){
+  if(missionSaving||!form.reportValidity())return;
+  const f={id,title:$('draft-title').value.trim(),text:$('draft-text').value.trim(),from:+$('draft-from').value,files:[...picker.list]};
+  if(!f.title||(!f.text&&!f.files.length)){status.textContent='Введи название и описание или прикрепи файл.';return}
+  if(!getRound(f.from)){status.textContent='Выбери тур.';return}
+  const controls=[...form.querySelectorAll('button,input,select,textarea')];
+  missionSaving=true;controls.forEach(e=>e.disabled=true);status.textContent='Сохраняю…';
+  try{
+   await storeMissionFiles(picker.queue);
+   if(!getRound(f.from))throw Error('Тур уже закрыт или удалён.');
+   if(!missionStore(()=>{
+    if(publish){missionCatalog.changes.push({...f,rev:missionRev(id)});delete missionCatalog.drafts[id]}
+    else missionCatalog.drafts[id]=f;
+   },publish?'Опубликована миссия':'Сохранён черновик миссии',f.title))throw Error('Сервер не сохранил миссию. Проверь вход организатора и обнови страницу.');
+   picker.queue.clear();
+   if(publish){
+    missionTour=tourValue=f.from;
+    if(form.isConnected){missionEdit=null;panelSection('missions');msg('«'+f.title+'» опубликована и видна в туре '+f.from+'.');revealEditor($('panel-msg'))}
+    renderPublic();
+   }else if(form.isConnected)status.textContent='Черновик сохранён. Игроки его не видят.';
+  }catch(e){if(form.isConnected)status.textContent=e.message||'Не удалось сохранить миссию.'}
+  finally{missionSaving=false;if(form.isConnected)controls.forEach(e=>e.disabled=false)}
+ }
+ form.onsubmit=e=>{e.preventDefault();void save(true)};
+ $('draft-save').onclick=()=>void save(false);
+}
+function openMissionForm(id){
+ if(missionSaving)return;
+ missionEdit=id;missionDelete=null;panelSection('missions');revealEditor($('mission-form'),$('draft-title'));
+}
+function missionView(mission,admin){
+ if(!admin)return mission;
+ const draft=missionCatalog.drafts[mission.id];
+ if(draft?.from===mission.from)return {...draft,status:'черновик'};
+ return {...mission,status:mission.published?'опубликована':'скрыта'};
+}
+function renderMissionCatalog(){
+ const admin=canEdit&&!preview;
+ const rounds=admin?panelData.rounds:panelData.rounds.filter(r=>r.id<=tourValue);
+ const list=rounds.flatMap(r=>missionsAt(r.id,admin).map(mission=>missionView(mission,admin)));
+ if(admin){
+  for(const draft of Object.values(missionCatalog.drafts)){
+   if(!list.some(mission=>mission.id===draft.id&&mission.from===draft.from))list.push({...draft,status:'черновик'});
+  }
+  list.sort((a,b)=>a.from-b.from);
+ }
+ const box=$('public-missions');
+ const expanded=new Set([...box.querySelectorAll('details[open]')].map(x=>x.dataset.mission));
+ $('mission-round-label').textContent=admin?'Все туры · обзор организатора':'Тур '+tourValue;
+ $('mission-count').textContent='Миссий: '+list.length;
+ box.replaceChildren();
+ if(!list.length){box.textContent='Для этого тура пока нет миссий.';return}
+ for(const x of list){
+  const d=document.createElement('details'), title=document.createElement('summary'),text=document.createElement('p');
+  d.className='mission-card';d.dataset.mission=x.from+':'+x.id;d.open=x.from===tourValue||expanded.has(d.dataset.mission);
+  title.textContent='Тур '+x.from+' · '+x.title+(x.status?' · '+x.status:'');text.textContent=x.text||'';text.className='panel-text';
+  d.append(title);if(x.text)d.append(text);
+  if(x.files?.length){
+   const downloadList=document.createElement('ul'),status=document.createElement('p');
+   downloadList.className='mission-downloads';status.setAttribute('role','status');
+   d.append(downloadList,status);
+   fillDownloadList(downloadList,status,[...new Map(x.files.map(file=>[file.id,file])).values()],true);
+  }
+  box.append(d);
+ }
+}
+
+mapPrefs=panelData.mapPrefs??={};
+applyLegacy();
+show(current);
+tourValue=[...publicTours()].at(-1)??1;
+renderPublic();syncDirect();
+
+syncBase=copyState();serverKnown=structuredClone(syncBase);
+const syncLine=document.createElement('span');
+syncLine.id='online-sync';syncLine.setAttribute('role','status');
+syncLine.style.cssText='font-size:.875rem;display:inline-flex;align-items:center;margin:.15rem .4rem;color:inherit';
+$('open-organizer').after(syncLine);
+const syncButton=document.createElement('button');
+syncButton.type='button';syncButton.className='btn';syncButton.textContent='Подтянуть изменения';syncButton.hidden=true;
+syncLine.after(syncButton);
+function syncNotice(text,error=false){
+ syncLine.textContent=text;syncLine.style.color=error?'#ffbfaa':'';
+}
+function installState(data,reopen=false){
+ if(!data?.panel)return;
+ const oldPanel=!$('organizer').hidden?activePanel:null;
+ syncBase=structuredClone({map:data.map,panel:data.panel});serverKnown=structuredClone(syncBase);
+ panelData=structuredClone(data.panel);
+ missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
+ mapPrefs=panelData.mapPrefs??={};
+ primaryTerritories=structuredClone(data.map??{starts:{},results:{},objects:{},startConfigured:false});
+ const scope=current===PRIMARY_MAP?primaryTerritories:panelData.mapTerritories?.[current];
+ ({starts,results,objects,startConfigured}=structuredClone(scope??{starts:{},results:{},objects:{},startConfigured:false}));
+ starts??={};results??={};objects??={};
+ undoStack=[];redoStack=[];
+ applyLegacy();renderPublic();syncDirect();
+ if(reopen&&oldPanel)panelSection(oldPanel);
+ dirty=false;syncButton.hidden=true;
+}
+function editingNow(){
+ const focus=document.activeElement;
+ return dirty||!!preview||mapSaving||missionSaving||
+  (canEdit&&$('territory').open&&edit)||
+  (canEdit&&!$('organizer').hidden&&!!activePanel&&!!focus?.matches?.('input,textarea,select,[contenteditable=true]'));
+}
+let syncing=false;
+async function syncTick(force=false){
+ if(syncing||document.hidden&&!force)return;
+ syncing=true;
+ try{
+  const summary=await revisionFetch();
+  if(!summary.ok)throw Error();
+  const [status]=await summary.json(); if(!status)throw Error(); if(!connectionOK){connectionOK=true;syncNotice("Общий журнал онлайн");}
+  if(status.revision<revision||(!force&&status.revision===shownRevision))return;
+  remoteRevision=status.revision;
+  if(editingNow()&&!force){
+   syncNotice('Есть правки в другой вкладке. Открытая форма не сброшена.');syncButton.hidden=false;return;
+  }
+  const result=await apiFetch('/api/state',{cache:'no-store'});if(!result.ok)throw Error();
+  const fresh=await result.json();if(fresh.revision<revision)return;
+  if(editingNow()&&!force){syncButton.hidden=false;return;}
+  if(canEdit&&!fresh.account){syncNotice('Сеанс закончился. Войди снова, чтобы сохранять.',true);return;}
+  if(!force&&fresh.revision===shownRevision)return;
+  revision=fresh.revision;remoteRevision=revision;shownRevision=revision;
+  installState(fresh,true);syncNotice('Обновлено из общего журнала');
+ }catch{syncNotice('Связь с журналом прервалась. Проверяю снова.',true);}
+ finally{syncing=false;}
+}
+syncButton.onclick=()=>{if(editingNow()&&!confirm('Обновить данные? Несохранённые поля открытой формы будут сброшены.'))return;dirty=false;void syncTick(true);};
+for(const name of ['input','change'])document.addEventListener(name,e=>{
+ if(canEdit&&e.target.matches?.('input,textarea,select,[contenteditable=true]')&&e.target.closest?.('#panel-content,#tile-editor'))dirty=true;
+});
+$('panel-close').addEventListener('click',()=>{dirty=false;void syncTick();});
+$('tile-back').addEventListener('click',()=>{dirty=false;queueMicrotask(()=>void syncTick());});
+window.addEventListener('focus',()=>void syncTick());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void syncTick();});
+setInterval(()=>void syncTick(),2500);
+syncNotice(connectionOK?'Общий журнал онлайн':'Нет связи с журналом. Карта показана без текущих правок.');
+
+
+
+
+document.getElementById('edit-toggle').hidden=!canEdit;
+if (!canEdit) {
+ document.getElementById('open-organizer').textContent='Вход организатора';
+ const guard=document.createElement('style');guard.textContent='#edit-toggle{display:none!important}';document.head.append(guard);
+} else {
+ const logout=document.createElement('form');logout.onsubmit=async e=>{e.preventDefault();try{await apiFetch('/logout',{method:'POST',signal:AbortSignal.timeout(5000)});}catch{}setToken('');location.reload();};
+ const button=document.createElement('button');button.className='btn';button.textContent='Выйти · '+boot.account.login;
+ logout.append(button);document.getElementById('open-organizer').after(logout);
+}
+
+function openOnlineLogin(){
+ const d=document.getElementById('online-login'); if(!d.open)d.showModal();
+}
+const loginDialog=document.createElement('dialog');loginDialog.id='online-login';loginDialog.style.cssText='max-width:min(26rem,92vw);width:100%;margin:auto;background:#182019;color:#f6e8d1;padding:1.2rem;border:1px solid #aa8f68;border-radius:12px';
+loginDialog.innerHTML='<form><h2>Вход организатора</h2><p role="status" id="login-error"></p><label>Логин<input style="display:block;width:100%;min-height:44px" name="login" autocomplete="username" required maxlength="80"></label><label>Пароль<input style="display:block;width:100%;min-height:44px" name="password" type="password" autocomplete="current-password" required maxlength="256"></label><div style="display:flex;gap:.6rem;margin-top:1rem"><button class="btn primary" type="submit">Войти</button><button class="btn" type="button" id="login-cancel">Отмена</button></div></form>';
+document.body.append(loginDialog);
+loginDialog.querySelector('#login-cancel').onclick=()=>loginDialog.close();
+loginDialog.querySelector('form').onsubmit=async e=>{
+ e.preventDefault();const f=e.currentTarget, values=new FormData(f), status=f.querySelector('#login-error'), button=f.querySelector('[type=submit]');
+ button.disabled=true;status.textContent='Вхожу…';
+ try{
+  const req=await apiFetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:values.get('login'),password:values.get('password')}),signal:AbortSignal.timeout(12000)});
+  const ans=await req.json();
+  if(!req.ok||!/^([a-f0-9]{64})$/.test(ans.token||''))throw Error(ans.error||'Вход не выполнен.');
+  setToken(ans.token);location.reload();
+ }catch(err){status.textContent=err.message==='Failed to fetch'?'Нет связи с сервером кампании.':err.message;button.disabled=false;}
+};
