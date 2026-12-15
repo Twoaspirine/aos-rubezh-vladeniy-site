@@ -1,4 +1,6 @@
-# Кампания AoS: Рубеж Владений
+# Битва за Пепельную корону (Age of Sigmar)
+
+![Эмблема кампании «Обсидиановое затмение»](assets/obsidian-eclipse.jpg)
 
 **Ссылка на сайт: https://twoaspirine.github.io/aos-rubezh-vladeniy-site/**
 

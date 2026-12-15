@@ -579,7 +579,7 @@ function storePanel(){return commitState()}
 const fallbackCampaignName=document.querySelector('[data-campaign-name]').textContent;
 const fallbackBrandDesign=+(document.body.dataset.brandDesign||1);
 const fallbackEmblem=+(document.body.dataset.brandEmblem||0);
-const emblemNames=['Маленькая корона','Расколотая корона','Изумрудный разлом','Затмение','Пепельный герб','Врата Пепла'];
+const emblemNames=['Маленькая корона','Обсидиановое затмение','Изумрудный разлом','Затмение','Пепельный герб','Врата Пепла'];
 const campaignTitle=panel=>typeof panel?.campaignName==='string'&&panel.campaignName.trim()?panel.campaignName.slice(0,90):fallbackCampaignName;
 const campaignStyle=panel=>[1,2,3].includes(panel?.brandDesign)?panel.brandDesign:fallbackBrandDesign;
 const campaignEmblem=panel=>[0,1,2,3,4,5].includes(panel?.brandEmblem)?panel.brandEmblem:fallbackEmblem;
