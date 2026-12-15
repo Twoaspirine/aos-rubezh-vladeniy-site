@@ -104,6 +104,8 @@ html{overflow-anchor:none}
  #brush-bar .brush{padding:.35rem .45rem;font-size:.8rem}
  #brush-bar .brush kbd{font-size:.76rem}
 }
+.side-dot{display:inline-block;width:.8em;height:.8em;border-radius:50%;border:1px solid #fff8;flex:none;vertical-align:middle}.zone-key [data-extra-key]{border:1px solid #ffffff36;overflow-wrap:anywhere}#brush-bar button{max-width:100%;overflow-wrap:anywhere}#map>.heading>.map-title{font-size:clamp(1rem,3.8vw,1.5rem);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;margin:0;line-height:1.3}
+@media(max-width:600px){#map>.heading>.map-title{flex-basis:100%}#map>.heading{gap:.4rem}}
 </style>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; connect-src 'self' https://spaehmsskjdjrrftnpjq.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'"><style id="campaign-header-stable">
 .bar>.shell{display:grid;grid-template-columns:194px minmax(0,1fr) 354px;grid-template-areas:"brand nav actions";align-items:center;justify-content:stretch;column-gap:12px;row-gap:6px;min-height:74px;padding-top:7px;padding-bottom:7px}
@@ -127,8 +129,8 @@ html{overflow-anchor:none}
 <a class="btn campaign-repo-link" href="https://github.com/Twoaspirine/aos-rubezh-vladeniy-site" target="_blank" rel="noopener noreferrer">Код на GitHub</a></div></div></header>
 <section id="top" class="hero"><div class="shell"><h1>Рубеж Владений</h1></div></section>
 <main class="shell"><aside id="player-bar" class="block" hidden><strong id="player-label">Просмотр как игрок</strong><button class="btn" id="player-back">← Назад в панель</button></aside>
-<section id="map" class="block"><div class="heading"><h2>Карта владений</h2><button class="btn inline-edit" type="button" data-edit="maps" hidden>✎ Управление картами</button><div class="tools"><select id="jump" aria-label="Найти гекс"><option value="">Найти гекс</option></select></div></div>
-<div class="styles" id="style-picker" hidden aria-label="Предпросмотр карт организатора"><button class="style" type="button" aria-pressed="false"><img alt=""><span>01 Северный рубеж</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>02 Золотые земли</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>03 Туманные земли</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>04 Пепельный разлом</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>05 Старый атлас</span></button></div><div class="map-caption" id="style-name" aria-live="polite"></div><p id="map-description" class="note" hidden></p><section id="map-files" hidden aria-labelledby="map-files-title"><h3 id="map-files-title">Файлы карты</h3><ul id="map-downloads"></ul><p id="map-download-status" role="status"></p></section>
+<section id="map" class="block"><div class="heading"><h2 class="map-title">Карта: <span id="style-name" aria-live="polite">Пепельный разлом</span></h2><button class="btn inline-edit" type="button" data-edit="maps" hidden>✎ Управление картами</button><div class="tools"><select id="jump" aria-label="Найти гекс"><option value="">Найти гекс</option></select></div></div>
+<div class="styles" id="style-picker" hidden aria-label="Предпросмотр карт организатора"><button class="style" type="button" aria-pressed="false"><img alt=""><span>01 Северный рубеж</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>02 Золотые земли</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>03 Туманные земли</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>04 Пепельный разлом</span></button><button class="style" type="button" aria-pressed="false"><img alt=""><span>05 Старый атлас</span></button></div><p id="map-description" class="note" hidden></p><section id="map-files" hidden aria-labelledby="map-files-title"><h3 id="map-files-title">Файлы карты</h3><ul id="map-downloads"></ul><p id="map-download-status" role="status"></p></section>
 <div class="border-wrap"><div id="border-picker" class="tools" aria-label="Режим просмотра владений"><button type="button" class="btn" id="edit-toggle" aria-pressed="false">Редактор карты</button></div><div id="brush-bar" hidden class="brush-bar" role="group" aria-label="Быстрая разметка">
 <strong>Кисть</strong><button class="btn" type="button" id="editor-back">← Назад в панель</button>
 <button class="btn brush" data-brush="off" aria-pressed="true" type="button">Карточка гекса</button>
@@ -138,7 +140,7 @@ html{overflow-anchor:none}
 <button class="btn" id="undo" type="button" disabled>Отменить</button>
 <button class="btn" id="redo" type="button" disabled>Вернуть</button>
 <details class="shortcut-help"><summary>Подсказки по клавишам</summary><dl>
-<div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>0</kbd></dt><dd>Выбрать кисть: синяя, оранжевая или нейтральная. Нейтральная снимает цвет и возвращает исходный рисунок гекса.</dd></div>
+<div><dt><kbd>1</kbd>–<kbd>8</kbd> <kbd>0</kbd></dt><dd>Выбрать цвет стороны по номеру на кнопке или нейтральную кисть. Нейтральная снимает цвет и возвращает исходный рисунок гекса.</dd></div>
 <div><dt><kbd>Shift</kbd> + клик</dt><dd>Открыть карточку гекса и не менять его цвет. На телефоне нажми «Карточка гекса», затем гекс.</dd></div>
 <div><dt><kbd>Ctrl+C</kbd> <kbd>Ctrl+V</kbd></dt><dd>Наведи на гекс, скопируй цвет и объект. Наведи на другой гекс и вставь. Работает в русской и английской раскладках.</dd></div>
 <div><dt><kbd>Ctrl+Z</kbd> <kbd>Ctrl+Y</kbd></dt><dd>Отменить последнее изменение или вернуть его. <kbd>Esc</kbd> выключает кисть.</dd></div>
@@ -163,7 +165,7 @@ html{overflow-anchor:none}
 <p class="note" id="edit-status" aria-live="polite"></p></div><p class="kind" id="tile-object"></p><p class="note" id="tile-effect">Значки и эффекты не меняют журнал.</p><a class="rules-link" href="#objects" onclick="this.closest('dialog').close()">Что дают объекты?</a></dialog>
 <aside id="organizer" class="sheet" hidden aria-labelledby="organizer-title"><div class="close"><button class="btn" id="panel-close" aria-label="Закрыть панель">×</button></div><h2 id="organizer-title">Организатор</h2>
 <div class="panel-nav">
-<button class="btn primary" id="panel-map">Карта и объекты</button><button class="btn" data-panel="maps"><span>Управление картами</span><span class="nav-chevron" aria-hidden="true">▾</span></button>
+<button class="btn primary" id="panel-map">Карта и объекты</button><button class="btn" data-panel="maps"><span>Карты и стороны</span><span class="nav-chevron" aria-hidden="true">▾</span></button>
 <button class="btn" data-panel="rounds"><span>Календарь туров</span><span class="nav-chevron" aria-hidden="true">▾</span></button>
 <button class="btn" data-panel="people"><span>Участники</span><span class="nav-chevron" aria-hidden="true">▾</span></button>
 <button class="btn" data-panel="matches"><span>Пары и журнал</span><span class="nav-chevron" aria-hidden="true">▾</span></button>
@@ -174,5 +176,5 @@ html{overflow-anchor:none}
 <button class="btn" id="player-open">Посмотреть как игрок</button>
 </div><div id="panel-content" hidden></div></aside>
 
-<script type="module" src="./app.js?v=map-mobile-20261214"></script>
+<script type="module" src="./app.js?v=campaign-sides-rounds-map-20261215"></script>
 </body></html>
