@@ -643,7 +643,7 @@ function panelSection(kind,reveal=false){
  if(kind==='rules'){
    const v=panelData.versions[kind],h=kind==='missions'?'Миссии':'Правила',draft=contentSeed(kind);
    const start=v.draft?.from??tourValue;
-   content='<h3>'+h+'</h3><p class="note">Существующая версия не затирается. Черновик видит только организатор. Опубликованная версия появится с выбранного тура.</p><form id="content-editor"><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(draft?.title||'')+'"></label><label>Текст <textarea id="draft-text" '+(kind==='rules'?'':'')+'maxlength="18000">'+escHTML(draft?.text||'')+'</textarea></label>' +formatFilePicker('rules','Вложения регламента')+'<label>Вступает в силу с тура <select id="draft-from">'+tourOptions(start)+'</select></label><div class="panel-actions"><button class="btn" id="draft-save" type="submit">Сохранить черновик</button><button class="btn primary" id="draft-publish" type="button">Применить версию</button></div></form><h3>История версий</h3>'+(v.live.length?v.live.map(x=>'<div class="panel-line">Версия '+x.rev+' · с тура '+x.from+' · '+escHTML(x.title)+'</div>').join(''):'<p class="note">Новых версий ещё нет.</p>');
+   content='<h3>'+h+'</h3><p class="note">Существующая версия не затирается. Черновик видит только организатор. Опубликованная версия появится с выбранного тура.</p><form id="content-editor"><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(draft?.title||'')+'"></label><div class="rule-text-field"><div class="rule-text-label"><label for="draft-text">Текст</label><button class="btn" type="button" id="rule-expand" aria-label="Развернуть редактор текста" title="Развернуть редактор текста" aria-haspopup="dialog">…</button></div><textarea id="draft-text" maxlength="18000">'+escHTML(draft?.text||'')+'</textarea></div>' +formatFilePicker('rules','Вложения регламента')+'<label>Вступает в силу с тура <select id="draft-from">'+tourOptions(start)+'</select></label><div class="panel-actions"><button class="btn" id="draft-save" type="submit">Сохранить черновик</button><button class="btn primary" id="draft-publish" type="button">Применить версию</button></div></form><h3>История версий</h3>'+(v.live.length?v.live.map(x=>'<div class="panel-line">Версия '+x.rev+' · с тура '+x.from+' · '+escHTML(x.title)+'</div>').join(''):'<p class="note">Новых версий ещё нет.</p>');
  }
  if(kind==='maps')content=mapManager();
  if(kind==='history'){
@@ -716,6 +716,7 @@ function panelSection(kind,reveal=false){
  if(kind==='missions'){wireMissionManager(msg);if(reveal)revealEditor($('mission-new')||$('panel-content'))}
  if(kind==='rules'){
   wireContentEditor(kind,panelData.versions[kind],contentSeed(kind),msg,stored);
+  $('rule-expand').onclick=openLargeRuleEditor;
   if(reveal)revealEditor($('content-editor'),$('draft-title'));
  }
  if(kind==='archive'){
@@ -806,8 +807,10 @@ function renderPublic(){
  playOwners=visibleSnapshot?new Map(Object.entries(visibleSnapshot.battleOwners||{}).map(([id,v])=>[+id,v])):battlesThrough(tourValue);
  refresh();displayMapCard(current);
  const tour=$('tour');tourValue=Math.min(tourValue,panelData.rounds.length);tour.innerHTML=canEdit&&!preview?tourOptions(tourValue):tourOptions(tourValue).replace(/<option value="(\d+)"[^>]*>[^<]*<\/option>/g,(option,id)=>publicTours().has(+id)?option:'');
- const r=getRound(tourValue);
- $('match-note').textContent='Тур '+tourValue+(r?.end?' · до '+fmt(r.end):'')+(r?.reason?' · '+r.reason:'')+'.';
+ const r=visibleSnapshot?.round??getRound(tourValue);
+ const dates=r?.start&&r?.end?'с '+fmt(r.start)+' по '+fmt(r.end):
+   r?.start?'с '+fmt(r.start)+', дата окончания не назначена':r?.end?'до '+fmt(r.end)+', дата начала не назначена':'даты пока не назначены';
+ $('match-dates').textContent='Тур '+tourValue+': '+dates+(r?.closed?' · в архиве':'');
  renderFullRules();
  renderMissionCatalog();
  renderJournal();renderArchive();renderCardCopies();renderRosters();
@@ -881,7 +884,7 @@ $('open-organizer').addEventListener('click',()=>{$('organizer').hidden?(openOrg
 // Replace the old dialog listener with the explicit toggle above.
 $('panel-close').onclick=()=>{closeOrganizer();safePanelFocus(panelInvoker||$('open-organizer'));};
 document.querySelectorAll('.inline-edit').forEach(b=>b.onclick=()=>{openOrganizer();panelSection(b.dataset.edit,true)});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('territory').open&&!$('organizer').hidden){closeOrganizer();safePanelFocus(panelInvoker||$('open-organizer'))}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('territory').open&&!$('rule-expanded').open&&!$('organizer').hidden){closeOrganizer();safePanelFocus(panelInvoker||$('open-organizer'))}});
 $('archive-search').addEventListener('input',renderArchive);
 $('my-player').addEventListener('change',renderPublic);
 const resultLabels=['Назначен','Победа А','Победа Б','Ничья'];
@@ -1340,6 +1343,31 @@ function mountFilePicker(prefix,initial){
  };
  return {list,queue,status};
 }
+let ruleEditorOrigin=null;
+function openLargeRuleEditor(){
+ const original=$('draft-text'),button=$('rule-expand'),popup=$('rule-expanded'),large=$('rule-expanded-text');
+ if(!canEdit||activePanel!=='rules'||!original||!button||popup.open)return;
+ ruleEditorOrigin={original,button};
+ large.value=original.value;large.maxLength=original.maxLength;
+ popup.showModal();
+ large.focus({preventScroll:true});
+ large.setSelectionRange(original.selectionStart??0,original.selectionEnd??0);
+ large.scrollTop=0;
+}
+$('rule-expanded-apply').onclick=()=>{
+ const origin=ruleEditorOrigin,large=$('rule-expanded-text');
+ if(!origin?.original.isConnected)return $('rule-expanded').close();
+ if(large.value.length>origin.original.maxLength)return large.reportValidity();
+ origin.original.value=large.value;
+ $('rule-expanded').close();
+};
+$('rule-expanded-cancel').onclick=()=> $('rule-expanded').close();
+$('rule-expanded-close').onclick=()=> $('rule-expanded').close();
+$('rule-expanded').addEventListener('close',()=>{
+ const origin=ruleEditorOrigin;
+ ruleEditorOrigin=null;
+ if(origin?.button.isConnected)safePanelFocus(origin.button);
+});
 function wireContentEditor(kind,version,seed,msg){
  const form=$('content-editor'),picker=mountFilePicker('rules',seed?.files);
  let saving=false;
@@ -1761,7 +1789,7 @@ function installState(data,reopen=false){
 }
 function editingNow(ignoreMapReview=false){
  const focus=document.activeElement;
- return dirty||!!preview||mapSaving||missionSaving||mapBusy()||(!ignoreMapReview&&mapNeedsReview)||
+ return $('rule-expanded').open||dirty||!!preview||mapSaving||missionSaving||mapBusy()||(!ignoreMapReview&&mapNeedsReview)||
   (canEdit&&$('territory').open&&edit)||
   (canEdit&&!$('organizer').hidden&&!!activePanel&&!!focus?.matches?.('input,textarea,select,[contenteditable=true]'));
 }
