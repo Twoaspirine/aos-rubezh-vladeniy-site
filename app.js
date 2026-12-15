@@ -1600,6 +1600,7 @@ function wireMapManager(msg,autoFocus){
  };
 }
 
+const MANUAL_FIRST_MISSION='base-1';
 const baseMissions=JSON.parse($('base-missions').textContent).map((mission,index)=>({...mission,from:index+1}));
 let missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
 if(!missionCatalog.migrated){
@@ -1609,7 +1610,7 @@ if(!missionCatalog.migrated){
 }
 let missionEdit=null,missionDelete=null,missionTour=null;
 function missionsAt(tour,includeHidden=false){
- const latest=new Map(baseMissions.filter(x=>x.from===tour).map(x=>[x.id,{...x,published:x.from===1}]));
+ const latest=new Map(baseMissions.filter(x=>x.from===tour).map(x=>[x.id,{...x,published:false}]));
  for(const x of missionCatalog.changes.filter(x=>x.from===tour).sort((a,b)=>a.from-b.from||a.rev-b.rev))latest.set(x.id,{...(latest.get(x.id)||{}),...x,published:!x.deleted});
  return [...latest.values()].filter(x=>includeHidden||(!x.deleted&&x.published));
 }
@@ -1633,16 +1634,17 @@ function missionManager(){
  if(missionEdit){
   const draft=missionCatalog.drafts[missionEdit],current=live.find(x=>x.id===missionEdit),seed=draft||current;
   const from=draft&&getRound(draft.from)&&!getRound(draft.from).closed?draft.from:t;
-  form='<form id="mission-form"><h4>'+(seed?'Изменить миссию':'Новая миссия')+'</h4><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(seed?.title||'')+'"></label><label>Описание <textarea id="draft-text" maxlength="18000">'+escHTML(seed?.text||'')+'</textarea></label>'+formatFilePicker('mission','Вложения миссии')+'<label>Показать игрокам в туре <select id="draft-from">'+missionOpenOptions(from)+'</select></label><div class="panel-actions"><button class="btn primary" id="draft-publish" type="submit">Опубликовать миссию</button><button class="btn" id="draft-save" type="button">Сохранить черновик</button><button class="btn" id="mission-cancel" type="button">Закрыть форму</button></div><p id="mission-save-status" role="status"></p></form>';
+  form='<form id="mission-form"><h4>'+(seed?'Изменить миссию':'Новая миссия')+'</h4><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(seed?.title||'')+'"></label><label>Описание <textarea id="draft-text" maxlength="18000">'+escHTML(seed?.text||'')+'</textarea></label>'+formatFilePicker('mission','Вложения миссии')+'<label>Показать игрокам в туре <select id="draft-from">'+missionOpenOptions(from)+'</select></label><div class="panel-actions"><button class="btn primary" id="draft-publish" type="submit">'+(missionEdit===MANUAL_FIRST_MISSION?'Открыть игрокам':'Опубликовать миссию')+'</button><button class="btn" id="draft-save" type="button">Сохранить черновик</button><button class="btn" id="mission-cancel" type="button">Закрыть форму</button></div><p id="mission-save-status" role="status"></p></form>';
  }
- return '<h3>Миссии</h3><label>Список миссий для тура <select id="mission-tour">'+missionOpenOptions(t)+'</select></label><div class="panel-actions"><button class="btn primary" id="mission-new" type="button">+ Добавить миссию</button></div><p class="note">Черновики видны только в редакторе. Удаление не меняет снимки закрытых туров.</p>'+form+'<div id="mission-manage-list">'+(rows||'<p>В этом туре нет опубликованных миссий.</p>')+(drafts?'<h4>Черновики</h4>'+drafts:'')+'</div>';
+ return '<h3>Миссии</h3><label>Список миссий для тура <select id="mission-tour">'+missionOpenOptions(t)+'</select></label><div class="panel-actions"><button class="btn primary" id="mission-new" type="button">+ Добавить миссию</button></div><p class="note">Миссия 1 скрыта от игроков, пока организатор не нажмёт «Открыть игрокам». Даты и смена тура её не открывают. Черновики видны только организаторам. Снимки закрытых туров не меняются.</p>'+form+'<div id="mission-manage-list">'+(rows||'<p>В этом туре нет опубликованных миссий.</p>')+(drafts?'<h4>Черновики</h4>'+drafts:'')+'</div>';
 }
 function missionRow(x,draftOnly){
  const id=escHTML(x.id),confirm=missionDelete===x.id&&missionTour===x.from;
+ const manual=x.id===MANUAL_FIRST_MISSION;
  const hasDraft=missionCatalog.drafts[x.id]?.from===x.from;
  const publishDisabled=x.published&&!hasDraft?' disabled':'';
- const hideDisabled=x.published&&!baseMissions.some(m=>m.id===x.id)?'':' disabled';
- return '<div class="manage-row"><span>'+'Тур '+x.from+' · '+escHTML(x.title??x.id)+' · '+(draftOnly?'черновик':x.published?'опубликована':'скрыта')+(draftOnly?'':' '+(missionCatalog.drafts[x.id]?'· есть черновик':''))+'</span><div class="panel-actions"><button type="button" class="btn" data-mission-edit="'+id+'" data-mission-round="'+x.from+'">Изменить</button><button type="button" class="btn" data-mission-publish="'+id+'" data-mission-round="'+x.from+'"'+publishDisabled+'>Опубликовать</button><button type="button" class="btn" data-mission-delete="'+id+'" data-mission-round="'+x.from+'"'+hideDisabled+'>'+(confirm?'Подтвердить скрытие':'Скрыть')+'</button>'+(confirm?'<button type="button" class="btn" id="mission-keep">Отмена</button>':'')+'</div></div>';
+ const hideDisabled=x.published&&(manual||!baseMissions.some(m=>m.id===x.id))?'':' disabled';
+ return '<div class="manage-row"><span>'+'Тур '+x.from+' · '+escHTML(x.title??x.id)+' · '+(draftOnly?'черновик':x.published?'опубликована':manual?'скрыта до открытия':'скрыта')+(draftOnly?'':' '+(missionCatalog.drafts[x.id]?'· есть черновик':''))+'</span><div class="panel-actions"><button type="button" class="btn" data-mission-edit="'+id+'" data-mission-round="'+x.from+'">Изменить</button><button type="button" class="btn" data-mission-publish="'+id+'" data-mission-round="'+x.from+'"'+publishDisabled+'>'+(manual?'Открыть игрокам':'Опубликовать')+'</button><button type="button" class="btn" data-mission-delete="'+id+'" data-mission-round="'+x.from+'"'+hideDisabled+'>'+(confirm?'Подтвердить скрытие':'Скрыть')+'</button>'+(confirm?'<button type="button" class="btn" id="mission-keep">Отмена</button>':'')+'</div></div>';
 }
 function missionRev(id){return 1+Math.max(0,...missionCatalog.changes.filter(x=>x.id===id).map(x=>x.rev))}
 function missionLog(action,detail){
@@ -1682,26 +1684,32 @@ function wireMissionManager(msg){
  });
  box.querySelectorAll('[data-mission-delete]').forEach(b=>b.onclick=()=>{
   const t=+b.dataset.missionRound,id=b.dataset.missionDelete,current=missionsAt(t,true).find(x=>x.id===id),draft=missionCatalog.drafts[id];
-  if(missionSaving||!current?.published||baseMissions.some(m=>m.id===id))return;
+  const manual=id===MANUAL_FIRST_MISSION;
+  if(missionSaving||!current?.published||(!manual&&baseMissions.some(m=>m.id===id)))return;
   if(missionDelete!==id||missionTour!==t){
    missionTour=t;missionDelete=id;panelSection('missions');
-   msg(current?'Миссия будет скрыта в туре '+t+'. Черновик этой миссии тоже будет удалён.':'Черновик будет удалён.');
+   msg(manual?'Игроки перестанут видеть миссию. Текст и вложения останутся в черновике.':current?'Миссия будет скрыта в туре '+t+'. Черновик этой миссии тоже будет удалён.':'Черновик будет удалён.');
    revealEditor(Array.from($('mission-manage-list').querySelectorAll('[data-mission-delete]')).find(el=>el.dataset.missionDelete===id));return;
   }
   if(!missionStore(()=>{
+   if(manual){
+    if(!draft||draft.from!==t){const {title,text,files}=current;missionCatalog.drafts[id]={id,from:t,title,text,files:files??[]};}
+    missionCatalog.changes.push({id,from:t,rev:missionRev(id),deleted:true});
+    return;
+   }
    if(current){
     // Remove this mission from the chosen tour onward, including scheduled versions.
     missionCatalog.changes=missionCatalog.changes.filter(x=>x.id!==id||x.from!==t);
     missionCatalog.changes.push({...current,id,from:t,rev:missionRev(id),deleted:true});
    }
    delete missionCatalog.drafts[id];
-  },'Удалена миссия',(current||draft).title)){
+  },manual?'Миссия скрыта':'Удалена миссия',(current||draft).title)){
    msg('Не удалось сохранить удаление. Проверь доступ к локальному серверу.');revealEditor($('panel-msg'));return;
   }
   missionDelete=null;
   if(missionEdit===id)missionEdit=null;
   panelSection('missions');renderPublic();
-  msg(current?'Миссия удалена из тура '+t+'. Архив сохранён.':'Черновик удалён.');
+  msg(manual?'Миссия скрыта. Текст и вложения сохранены в черновике.':current?'Миссия удалена из тура '+t+'. Архив сохранён.':'Черновик удалён.');
   revealEditor($('panel-msg'));
  });
  const form=$('mission-form');if(!form)return;
