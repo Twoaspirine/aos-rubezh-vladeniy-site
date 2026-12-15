@@ -77,12 +77,14 @@ function mergeState(base,mine,remote){
 
 let syncBase, serverKnown, nextApply=null, dirty=false, remoteRevision=revision, shownRevision=revision;
 const seasonOf=panel=>panel?.campaignHistory?.length??0;
+const sideCatalog=p=>[p?.extraSides??{},p?.retiredSides??{}];
 const copyState=()=>structuredClone({map:{version:1,...(current===PRIMARY_MAP?territoryState():primaryTerritories)},panel:panelData});
 async function sendMapState(local){
  try{
   for(let tries=0;tries<3;tries++){
    if(seasonOf(serverKnown?.panel)!==seasonOf(syncBase?.panel))throw Error('Уже начался новый сезон. Подтяни изменения.');
    if(pinnedMapId(serverKnown?.panel)!==PRIMARY_MAP)throw Error('Карту кампании поменяли. Подтяни изменения.');
+   if(!sameValue(sideCatalog(syncBase?.panel),sideCatalog(serverKnown?.panel)))throw Error('Состав сторон изменился. Подтяни изменения.');
    let draft;
    try{draft=mergeState(syncBase,local,serverKnown);}catch{throw Error('Этот гекс уже изменил другой организатор. Подтяни изменения.');}
    const request=await apiFetch('/api/state',{
@@ -127,6 +129,7 @@ function commitState(lifecycle){
   for(let tries=0;tries<3;tries++){
    if(seasonOf(serverKnown?.panel)!==seasonOf(syncBase?.panel))throw Error('Уже начался новый сезон. Подтяни изменения.');
    if(!lifecycle&&pinnedMapId(serverKnown?.panel)!==PRIMARY_MAP)throw Error('Карту кампании поменяли. Подтяни изменения.');
+   if(!sameValue(sideCatalog(syncBase?.panel),sideCatalog(serverKnown?.panel)))throw Error('Состав сторон изменился. Подтяни изменения.');
    if(lifecycle&&!sameValue(syncBase,serverKnown))throw Error('Подтяни последние изменения перед этим действием.');
    const draft=mergeState(syncBase??local,local,serverKnown??syncBase??local);
    const activeBefore=new Set((serverKnown?.panel.people??[]).filter(p=>!p.removed).map(p=>p.id));
@@ -331,6 +334,36 @@ const sideId=code=>codes.indexOf(code);
 const sideName=code=>names[sideId(code)]||String(code??'');
 const supportedSide=id=>Number.isInteger(id)&&id>=0&&id<=8;
 const activeSides=()=>[1,2,...Object.keys(panelData.extraSides??{}).map(Number).filter(x=>x>=3&&supportedSide(x)).sort((a,b)=>a-b)];
+
+function sideRemovalBlock(panel,map,id){
+ const code='ABCDEFGH'[id-1];
+ if((panel?.people??[]).some(p=>!p.removed&&p.side===code))return 'Сначала переведи участников в другую сторону.';
+ const matches=panel?.matches??[];
+ if(matches.some(g=>g.result==='Назначен'&&(Number(g.aSide)===id||Number(g.bSide)===id)))return 'Есть назначенные или начатые бои. Сначала заверши их или переназначь пару.';
+ const baseline={...map?.starts,...map?.results},latest={...baseline};
+ const owns=o=>Object.values(o??{}).some(x=>Number(x)===id);
+ const rounds=panel?.rounds??[],firstOpen=rounds.find(r=>!r.closed)?.id??rounds.at(-1)?.id??1;
+ let currentOwner=!rounds.length&&owns(latest);
+ for(const r of rounds){
+  for(const g of matches.filter(g=>g.tour===r.id)){
+   const winner=g.result==='Победа А'?Number(g.aSide??1):g.result==='Победа Б'?Number(g.bSide??2):0;
+   if(g.hex&&winner)latest[g.hex]=winner;
+  }
+  Object.assign(latest,panel.territoryOverrides?.[r.id]??{});
+  if(r.id>=firstOpen&&owns(latest))currentOwner=true;
+ }
+ if(currentOwner||Object.values(panel?.mapTerritories??{}).some(scope=>owns({...scope?.starts,...scope?.results})))
+  return 'Сначала передай или обнули владения этой стороны на картах.';
+ return '';
+}
+function sideHasHistory(panel,id){
+ const inGame=g=>Number(g.aSide)===id||Number(g.bSide)===id;
+ const inMap=x=>[x?.starts,x?.results,x?.battleOwners].some(o=>Object.values(o??{}).some(v=>Number(v)===id));
+ const here=p=>(p?.matches??[]).some(inGame)||(p?.archive??[]).some(x=>x.extraSides?.[id]||x.retiredSides?.[id]||inMap(x)||(x.matches??[]).some(inGame))||
+  Object.values(p?.territoryOverrides??{}).some(o=>Object.values(o??{}).some(v=>Number(v)===id));
+ return here(panel)||(panel?.campaignHistory??[]).some(x=>here(x.panel)||x.panel?.extraSides?.[id]||x.panel?.retiredSides?.[id]||inMap(x.map));
+}
+
 function sidePresentation(snapshot){
  const extra=snapshot?snapshot.extraSides:panelData.extraSides;
  const ab=snapshot?.sideNames??panelData.sideNames;
@@ -404,11 +437,11 @@ function refresh(){
  key.querySelectorAll('[data-extra-key]').forEach(x=>x.remove());
  for(const id of currentSides.filter(i=>i>2)){
   const group=document.createElement('span'),dot=document.createElement('i'),label=document.createElement('b'),count=document.createElement('strong');
-  group.dataset.extraKey=id;dot.className='side-dot';dot.style.background=palette[id];label.textContent=names[id];count.className='zone-total';count.textContent=counts[id];group.append(dot,label,count);key.insertBefore(group,neutral);
+  group.dataset.extraKey=id;group.title=names[id];dot.className='side-dot';dot.style.background=palette[id];label.textContent=names[id];count.className='zone-total';count.textContent=counts[id];group.append(dot,label,count);key.insertBefore(group,neutral);
  }
- $('count-a').textContent=names[1];
+ $('count-a').textContent=names[1];$('count-a').parentElement.title=names[1];
  $('total-a').textContent=counts[1];
- $('count-b').textContent=names[2];
+ $('count-b').textContent=names[2];$('count-b').parentElement.title=names[2];
  $('total-b').textContent=counts[2];
  $('count-n').textContent='Нейтрально';
  $('total-n').textContent=counts[0];
@@ -543,6 +576,41 @@ try{const p=boot.panel;if(p?.rounds?.length&&p?.versions&&Array.isArray(p.archiv
 
 const escHTML=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function storePanel(){return commitState()}
+const fallbackCampaignName=document.querySelector('[data-campaign-name]').textContent;
+const fallbackBrandDesign=+(document.body.dataset.brandDesign||1);
+const fallbackEmblem=+(document.body.dataset.brandEmblem||0);
+const emblemNames=['Маленькая корона','Расколотая корона','Изумрудный разлом','Затмение','Пепельный герб','Врата Пепла'];
+const campaignTitle=panel=>typeof panel?.campaignName==='string'&&panel.campaignName.trim()?panel.campaignName.slice(0,90):fallbackCampaignName;
+const campaignStyle=panel=>[1,2,3].includes(panel?.brandDesign)?panel.brandDesign:fallbackBrandDesign;
+const campaignEmblem=panel=>[0,1,2,3,4,5].includes(panel?.brandEmblem)?panel.brandEmblem:fallbackEmblem;
+function applyCampaignBrand(name=campaignTitle(panelData),style=campaignStyle(panelData)){
+ for(const el of document.querySelectorAll('[data-campaign-name]'))el.textContent=name;
+ document.body.dataset.brandDesign=style;document.body.dataset.brandEmblem=campaignEmblem(panelData);
+ document.title=name+' | Age of Sigmar';
+}
+function campaignSettings(){
+ return '<h3>Название кампании</h3><p class="note">Здесь меняется название кампании, а не карты. Ссылка, туры и результаты останутся прежними.</p><form id="campaign-name-form"><label>Название <input id="campaign-name-input" maxlength="90" required value="'+escHTML(campaignTitle(panelData))+'"></label><label>Оформление шапки <select id="campaign-brand-style">'+['В стиле сайта','Золотой заголовок','С маленькой короной'].map((name,i)=>'<option value="'+(i+1)+'"'+(campaignStyle(panelData)===i+1?' selected':'')+'>'+name+'</option>').join('')+'</select></label><label id="campaign-emblem-field">Эмблема <select id="campaign-emblem">'+emblemNames.map((name,i)=>'<option value="'+i+'"'+(campaignEmblem(panelData)===i?' selected':'')+'>'+name+'</option>').join('')+'</select></label><div class="campaign-brand-preview" id="campaign-name-preview"></div><button type="submit" class="btn primary">Сохранить для всех</button></form>';
+}
+function wireCampaignSettings(msg){
+ const form=$('campaign-name-form'),input=$('campaign-name-input'),selector=$('campaign-brand-style'),emblem=$('campaign-emblem'),output=$('campaign-name-preview');
+ const show=()=>{output.dataset.previewDesign=selector.value;output.dataset.previewEmblem=emblem.value;$('campaign-emblem-field').hidden=selector.value!=='3';output.textContent=input.value.trim()||'Название кампании';};
+ input.addEventListener('input',show);selector.addEventListener('change',show);emblem.addEventListener('change',show);show();
+ form.onsubmit=e=>{
+  e.preventDefault();if(!canEdit||preview)return;
+  const name=input.value.replace(/\s+/gu,' ').trim(),style=+selector.value,badge=+emblem.value;
+  if(!name||name.length>90||![1,2,3].includes(style)||!Object.hasOwn(emblemNames,badge))return msg('Проверь название и оформление шапки.');
+  if(name===campaignTitle(panelData)&&style===campaignStyle(panelData)&&badge===campaignEmblem(panelData))return msg('Ничего не изменилось.');
+  const before={campaignName:panelData.campaignName,brandDesign:panelData.brandDesign,brandEmblem:panelData.brandEmblem};
+  panelData.campaignName=name;panelData.brandDesign=style;panelData.brandEmblem=badge;
+  if(!tallyChanges('Изменено название кампании',name,before)){
+   if(before.campaignName===undefined)delete panelData.campaignName;
+   if(before.brandDesign===undefined)delete panelData.brandDesign;
+   if(before.brandEmblem===undefined)delete panelData.brandEmblem;
+   return msg('Не удалось сохранить название. Подтяни изменения и попробуй снова.');
+  }
+  msg('Название изменено для всех.');
+ };
+}
 const tourOptions=(currentRound)=>panelData.rounds.map(r=>'<option value="'+r.id+'"'+(r.id===currentRound?' selected':'')+'>Тур '+r.id+(r.closed?' · в архиве':'')+'</option>').join('');
 const getRound=id=>panelData.rounds.find(r=>r.id===id);
 const liveFor=(kind,id)=>panelData.versions[kind].live.filter(x=>x.from<=id).sort((a,b)=>a.from-b.from||a.rev-b.rev).at(-1)||null;
@@ -557,17 +625,18 @@ function panelSection(kind,reveal=false){
  if(!kind){d.textContent='';return}
  const head='<div class="panel-actions"><button type="button" id="panel-back" class="btn">← Назад</button></div>';
  let content='';
+ if(kind==='campaign')content=campaignSettings();
  if(kind==='rounds'){
   const r=getRound(roundId)||panelData.rounds[0];roundId=r.id;
   content='<h3>Туры и составы</h3><p class="note">Даты показывают расписание. Туры не переключаются по дате. Выбор номера здесь открывает его настройки. Для игроков следующий тур откроется после закрытия текущего. Если оставить окончание пустым, тур продлится 14 дней.</p><form id="round-config"><div class="panel-row"><label>Игроков на стороне А <input id="team-a" type="number" min="1" max="99" required value="'+panelData.teamA+'"></label><label>На стороне Б <input id="team-b" type="number" min="1" max="99" required value="'+panelData.teamB+'"></label><label>Всего туров <input id="round-count" type="number" min="1" max="24" required value="'+panelData.rounds.length+'"></label><button class="btn">Сохранить</button></div></form><hr><label>Тур <select id="panel-round">'+tourOptions(roundId)+'</select></label>';
   content+='<p><button type="button" class="btn" id="round-export">Скачать данные тура (JSON)</button></p>';
   content+='<details><summary>Новая кампания</summary><p class="note">Текущий сезон останется в архиве. Новый начнётся с тура 1 без результатов и захватов. Настройки, команды и начальная разметка останутся.</p><button type="button" class="btn" id="campaign-restart">Начать заново</button></details>';
-  if(r.closed&&correctionTour!==r.id){
-   content+='<p>Тур закрыт. Исправление не меняет текущий тур для игроков.</p><div class="panel-actions"><button type="button" class="btn primary" id="round-correct">Редактировать закрытый тур</button><button type="button" class="btn" id="round-preview">Посмотреть снимок</button></div>';
+  if(r.closed){
    const error=roundReopenError(panelData,r.id);
-   content+='<p><button type="button" class="btn" id="round-reopen"'+(error?' disabled':'')+'>Вернуть тур из архива</button></p>'+(error?'<p class="note">'+escHTML(error)+'</p>':'<p class="note">Записи и исходный снимок сохранятся.</p>');
+   content+='<div class="panel-line" id="round-archive-state"><strong>В архиве</strong><p class="note">Сохранение дат не открывает тур. Чтобы снова назначать бои, верни тур из архива.</p><div class="panel-actions"><button type="button" class="btn primary" id="round-reopen"'+(error?' disabled':'')+'>Вернуть тур из архива</button><button type="button" class="btn" id="round-preview">Посмотреть снимок</button></div>'+(error?'<p class="note">'+escHTML(error)+'</p>':'<p class="note">Матчи и исходный снимок сохранятся.</p>')+'</div>';
+   if(correctionTour!==r.id)content+='<p><button type="button" class="btn" id="round-correct">Изменить даты или записи архива</button></p>';
   }
-  else content+='<form id="round-dates"><div class="panel-row"><label>Начало <input id="round-start" type="date" required value="'+r.start+'"></label><label>Окончание <input id="round-end" type="date" value="'+r.end+'"></label></div><label>Причина продления <input id="round-reason" maxlength="200" value="'+escHTML(r.reason)+'" placeholder="Нужна при продлении"></label><button class="btn primary">Сохранить даты</button></form>'+(r.closed?'<p class="note">Исправление тура '+r.id+'. Сохраняй изменения в каждом разделе.</p><div class="panel-actions"><button type="button" class="btn" id="round-correct-matches">Редактировать матчи</button><button type="button" class="btn" id="round-correct-missions">Редактировать миссии</button><button type="button" class="btn" id="round-correct-end">Завершить исправления</button></div>':'<p><button class="btn" id="round-close">Закрыть тур и создать снимок</button></p>');
+  if(!r.closed||correctionTour===r.id)content+='<form id="round-dates"><div class="panel-row"><label>Начало <input id="round-start" type="date" required value="'+r.start+'"></label><label>Окончание <input id="round-end" type="date" value="'+r.end+'"></label></div><label>Причина продления <input id="round-reason" maxlength="200" value="'+escHTML(r.reason)+'" placeholder="Нужна при продлении"></label><button class="btn '+(r.closed?'':'primary')+'">'+(r.closed?'Сохранить только даты':'Сохранить даты')+'</button></form>'+(r.closed?'<p class="note">Исправление тура '+r.id+'. Сохраняй изменения в каждом разделе.</p><div class="panel-actions"><button type="button" class="btn" id="round-correct-matches">Редактировать матчи</button><button type="button" class="btn" id="round-correct-missions">Редактировать миссии</button><button type="button" class="btn" id="round-correct-end">Завершить исправления</button></div>':'<p><button class="btn" id="round-close">Закрыть тур и создать снимок</button></p>');
  }
  if(kind==='people'||kind==='matches')content=formatExtra(kind);
  if(kind==='missions')content=missionManager();
@@ -587,6 +656,7 @@ function panelSection(kind,reveal=false){
  d.innerHTML=head+'<div class="panel-body">'+content+'<p id="panel-msg" role="status"></p></div>';
  $('panel-back').onclick=()=>panelSection(null);
  const msg=x=>{$('panel-msg').textContent=x};
+ if(kind==='campaign')wireCampaignSettings(msg);
  if(kind==='maps')wireMapManager(msg,reveal);
  if(kind==='people'||kind==='matches')wireExtra(kind,msg);
  if(reveal&&kind==='people')revealEditor($('people-form'),$('people-name'));
@@ -626,8 +696,11 @@ function panelSection(kind,reveal=false){
    e.preventDefault();const r=getRound(roundId),newStart=$('round-start').value,newEnd=$('round-end').value||dateShift(newStart,14),reason=$('round-reason').value.trim();
    if(newEnd<newStart){msg('Окончание не может быть раньше начала.');return}
    if(!r.closed&&r.end&&newEnd>r.end&&(!reason||reason===r.reason)){msg('Укажи новую причину продления тура.');return}
-   const previousEnd=r.end;
-   r.start=newStart;r.end=newEnd;r.reason=reason;panelSection(kind);renderPublic();stored(previousEnd&&newEnd>previousEnd?'Тур продлён. Даты других туров не изменились.':'Даты сохранены.');
+   const before=structuredClone(r),previousEnd=r.end;
+   r.start=newStart;r.end=newEnd;r.reason=reason;
+   if(!storePanel()){Object.assign(r,before);msg('Даты не сохранены. Введённые значения оставлены в форме.');return;}
+   panelSection(kind);renderPublic();
+   msg(r.closed?'Даты сохранены. Тур остался в архиве.':previousEnd&&newEnd>previousEnd?'Тур продлён. Даты других туров не изменились.':'Даты сохранены.');
   };
   $('round-dates')?.insertAdjacentHTML('beforebegin','<div class="round-picks">'+panelData.rounds.map(t=>'<button type="button" class="btn" data-pick="'+t.id+'" aria-pressed="'+(t.id===roundId)+'">Тур '+t.id+'</button>').join('')+'</div>');
   d.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{roundId=+b.dataset.pick;panelSection(kind)});
@@ -637,7 +710,7 @@ function panelSection(kind,reveal=false){
    if(!r.start||!r.end){msg('Сначала сохрани даты тура.');return}
    if(panelData.matches.some(g=>g.tour===r.id&&g.result==='Назначен')){msg('В туре есть пары без результата. Заверши их или удали до закрытия.');return}
    if(closer.dataset.confirm!=='yes'){closer.dataset.confirm='yes';closer.textContent='Подтвердить закрытие';msg('Будет сохранён неизменяемый снимок тура в архиве.');return}
-   r.closed=true;if(!panelData.archive.some(x=>x.round.id===r.id))panelData.archive.push(structuredClone({round:r,matches:panelData.matches.filter(x=>x.tour===r.id),cardCopy:panelData.cardCopy,people:panelData.people,map:PRIMARY_MAP,mapCard:activeMapData(),gridVersion:2,sideNames:structuredClone(panelData.sideNames??[]),extraSides:structuredClone(panelData.extraSides??{}),...(current===PRIMARY_MAP?territoryState():primaryTerritories),battleOwners:Object.fromEntries(battlesThrough(r.id)),missions:missionsAt(r.id),rules:liveFor('rules',r.id),teamA:panelData.teamA,teamB:panelData.teamB}));audit('Тур закрыт','Тур '+r.id);const next=panelData.rounds.find(t=>!t.closed);if(next){tourValue=next.id;roundId=next.id;}panelSection('rounds');renderPublic();stored(next?'Тур '+r.id+' закрыт. Игрокам доступен тур '+next.id+'.':'Тур '+r.id+' закрыт. Все туры завершены.');
+   r.closed=true;if(!panelData.archive.some(x=>x.round.id===r.id))panelData.archive.push(structuredClone({round:r,matches:panelData.matches.filter(x=>x.tour===r.id),cardCopy:panelData.cardCopy,people:panelData.people,map:PRIMARY_MAP,mapCard:activeMapData(),gridVersion:2,sideNames:structuredClone(panelData.sideNames??[]),extraSides:structuredClone(panelData.extraSides??{}),retiredSides:structuredClone(panelData.retiredSides??{}),...(current===PRIMARY_MAP?territoryState():primaryTerritories),battleOwners:Object.fromEntries(battlesThrough(r.id)),missions:missionsAt(r.id),rules:liveFor('rules',r.id),teamA:panelData.teamA,teamB:panelData.teamB}));audit('Тур закрыт','Тур '+r.id);const next=panelData.rounds.find(t=>!t.closed);if(next){tourValue=next.id;roundId=next.id;}panelSection('rounds');renderPublic();stored(next?'Тур '+r.id+' закрыт. Игрокам доступен тур '+next.id+'.':'Тур '+r.id+' закрыт. Все туры завершены.');
   };
  }
  if(kind==='missions'){wireMissionManager(msg);if(reveal)revealEditor($('mission-new')||$('panel-content'))}
@@ -693,7 +766,7 @@ function renderCampaignHistory(box,organizer){
  const title=document.createElement('h3');title.textContent='Предыдущие кампании';box.append(title);
  for(const season of [...items].reverse()){
   const entry=document.createElement('details'),head=document.createElement('summary');
-  head.textContent='Кампания завершена '+new Date(season.at).toLocaleDateString('ru-RU');entry.append(head);
+  head.textContent=(season.panel?.campaignName||'Прошлая кампания')+' · '+new Date(season.at).toLocaleDateString('ru-RU');entry.append(head);
   for(const round of season.panel?.rounds??[]){
    const games=(season.panel.matches??[]).filter(g=>g.tour===round.id);
    if(!round.start&&!round.closed&&!games.length)continue;
@@ -722,10 +795,14 @@ function publicTours(){
  return new Set(panelData.rounds.filter(r=>r.closed||r===current).map(r=>r.id));
 }
 function renderPublic(){
+ applyCampaignBrand();
  if((!canEdit||preview)&&!publicTours().has(tourValue))tourValue=[...publicTours()].at(-1)??1;
  tourValue=Math.max(1,Math.min(tourValue,panelData.rounds.length));
  visibleSnapshot=preview?.snap??((!canEdit||preview)&&getRound(tourValue)?.closed?archiveFor(tourValue):null);
- const [ids,labels]=sidePresentation(visibleSnapshot);currentSides=ids;ids.forEach((id,i)=>names[id]=labels[i]);
+ const [ids,labels]=sidePresentation(visibleSnapshot);currentSides=ids;for(let i=1;i<=8;i++)names[i]=defaultSideName[i];
+ const retired={...panelData.retiredSides,...visibleSnapshot?.retiredSides};
+ for(const [id,n] of Object.entries(retired??{}))if(+id>=3&&supportedSide(+id))names[id]=n;
+ ids.forEach((id,i)=>names[id]=labels[i]);
  playOwners=visibleSnapshot?new Map(Object.entries(visibleSnapshot.battleOwners||{}).map(([id,v])=>[+id,v])):battlesThrough(tourValue);
  refresh();displayMapCard(current);
  const tour=$('tour');tourValue=Math.min(tourValue,panelData.rounds.length);tour.innerHTML=canEdit&&!preview?tourOptions(tourValue):tourOptions(tourValue).replace(/<option value="(\d+)"[^>]*>[^<]*<\/option>/g,(option,id)=>publicTours().has(+id)?option:'');
@@ -890,7 +967,8 @@ function formatExtra(kind){
  };
  const locked=!canChangeRound(tourValue);
  const visible=panelData.matches.filter(x=>x.tour===tourValue);
- const rows=visible.map(x=>'<div class="manage-row"><span>'+escHTML(describeGame(x))+'</span>'+(!locked?'<div class="panel-actions"><button type="button" class="btn" data-game-edit="'+escHTML(x.id)+'">✎ Изменить / итог</button><button type="button" class="btn" data-game-delete="'+escHTML(x.id)+'">'+(removeGame===x.id?'Подтвердить скрытие':'Скрыть')+'</button></div>':'')+'</div>').join('');
+ const pendingActions=x=>x.result!=='Назначен'?'':(x.startedAt?'<strong class="note" role="status">Идёт бой</strong>':(!getRound(x.tour)?.closed?'<button type="button" class="btn" data-game-start="'+escHTML(x.id)+'">Начать бой</button>':''))+'<button type="button" class="btn primary" data-game-result="'+escHTML(x.id)+'">Внести результат</button>';
+ const rows=visible.map(x=>'<div class="manage-row"><span>'+escHTML(describeGame(x))+'</span>'+(!locked?'<div class="panel-actions">'+pendingActions(x)+'<button type="button" class="btn" data-game-edit="'+escHTML(x.id)+'">' +(x.result==='Назначен'?'✎ Изменить пару':'✎ Изменить результат')+'</button><button type="button" class="btn" data-game-delete="'+escHTML(x.id)+'">'+(removeGame===x.id?'Подтвердить скрытие':'Скрыть')+'</button></div>':'')+'</div>').join('');
  const form=locked?'<p class="note">Тур закрыт. Записи доступны только для просмотра.</p>':
   '<form id="games-form"><h4>'+(g?'Редактировать запись':'Назначить бой 1 на 1')+'</h4><label>Гекс <select id="game-hex"><option value="">Выбери гекс</option>'+grid.map(t=>option(t.id,'Гекс '+numberOf(t.id),t.id===(g?.hex||preferredHex))).join('')+'</select></label><div class="panel-row"><label>Игрок 1 <select id="game-a" required><option value="">Выбери игрока</option>'+playerOptions('a')+'</select></label><label>Игрок 2 <select id="game-b" required><option value="">Выбери игрока</option>'+playerOptions('b')+'</select></label></div>'+(g||getRound(tourValue)?.closed?'<label>Результат <select id="game-result">'+resultLabels.filter(r=>!getRound(tourValue)?.closed||r!=='Назначен').map(r=>option(r,r==='Победа А'?'Победа: '+(g?.a??'игрок 1'):r==='Победа Б'?'Победа: '+(g?.b??'игрок 2'):r,g?.result===r)).join('')+'</select></label>':'<p class="note">Сначала сохрани пару. После игры открой её и выбери победителя.</p>')+
   '<div class="panel-actions"><button class="btn primary">'+(g?'Сохранить запись':'Назначить бой')+'</button>'+(g?'<button class="btn" type="button" id="game-cancel">Отмена</button>':'')+'</div></form>';
@@ -959,8 +1037,15 @@ function wireExtra(kind,msg){
    tourValue=+$('games-tour').value;reset();renderPublic();panelSection(kind);
   };
   $('game-cancel')?.addEventListener('click',()=>{reset();panelSection(kind)});
-  $('panel-content').querySelectorAll('[data-game-edit]').forEach(b=>b.onclick=()=>{
-   editingGame=b.dataset.gameEdit;preferredHex=0;removeGame=null;panelSection(kind,true);
+  $('panel-content').querySelectorAll('[data-game-edit],[data-game-result]').forEach(b=>b.onclick=()=>{
+   editingGame=b.dataset.gameEdit||b.dataset.gameResult;preferredHex=0;removeGame=null;panelSection(kind,true);
+  });
+  $('panel-content').querySelectorAll('[data-game-start]').forEach(b=>b.onclick=()=>{
+   const g=panelData.matches.find(x=>x.id===b.dataset.gameStart&&x.tour===tourValue);
+   if(!g||g.startedAt||g.result!=='Назначен'||!canChangeRound(g.tour)||getRound(g.tour)?.closed)return;
+   const before={matches:structuredClone(panelData.matches)};
+   g.startedAt=new Date().toISOString();
+   refreshPane('Бой начат. После игры нажми «Внести результат».',tallyChanges('Начат бой тура '+g.tour,describeGame(g),before));
   });
   $('panel-content').querySelectorAll('[data-game-delete]').forEach(b=>b.onclick=()=>{
    const id=b.dataset.gameDelete,g=panelData.matches.find(x=>x.id===id);
@@ -1014,7 +1099,7 @@ function matchList(games,order,player=''){
   const result=document.createElement('p');result.className='campaign-match-result';
   nameA.style.color=edge[gameSide(game,'a')];nameB.style.color=edge[gameSide(game,'b')];
   const winner=names[winnerOf(game)];
-  result.textContent=winnerOf(game)&&winner?'Победа · '+winner:(game.result||'Назначен');
+  result.textContent=winnerOf(game)&&winner?'Победа · '+winner:(game.result==='Назначен'&&game.startedAt?'Идёт бой':game.result||'Назначен');
   card.append(heading,players);
   if(player){
    const opponent=document.createElement('p');opponent.textContent='Соперник: '+(game.a===player?game.b:game.a);card.append(opponent);
@@ -1342,11 +1427,22 @@ function mapManager(){
    removed.push('<div class="manage-row"><span>'+escHTML(m.name)+'</span><button type="button" class="btn" data-map-restore="'+i+'">Вернуть</button></div>');
    return;
   }
-  rows.push('<div class="manage-row"><span><strong>'+escHTML(m.name)+'</strong>'+(i===PRIMARY_MAP?' · карта игроков':' · вариант для организатора')+'</span><div class="panel-actions"><button type="button" class="btn" data-map-edit="'+i+'">Изменить</button>'+(i!==PRIMARY_MAP?'<button type="button" class="btn" data-map-pin="'+i+'"'+(hasCampaignPlay(panelData)?' disabled':'')+'>Закрепить для игроков</button><button type="button" class="btn" data-map-delete="'+i+'">'+(removeMap===i?'Подтвердить удаление':'Удалить из списка')+'</button>':'')+'</div></div>');
+  rows.push('<div class="manage-row"><span><strong>'+escHTML(m.name)+'</strong>'+(i===PRIMARY_MAP?' · закреплена для игроков':' · видна только организаторам')+'</span><div class="panel-actions"><button type="button" class="btn" data-map-edit="'+i+'">Изменить</button>'+(i!==PRIMARY_MAP?'<button type="button" class="btn" data-map-pin="'+i+'"'+(hasCampaignPlay(panelData)?' disabled':'')+'>Закрепить для игроков</button><button type="button" class="btn" data-map-delete="'+i+'">'+(removeMap===i?'Подтвердить удаление':'Удалить из списка')+'</button>':'')+'</div></div>');
  });
  const m=editMap===null?null:mapRecord(editMap);
  const form=m&&!m.removed?'<form id="map-edit-form"><h4>Редактирование карты</h4><label>Название <input id="map-edit-name" required maxlength="80" value="'+escHTML(m.name)+'"></label><label>Описание <textarea id="map-edit-description" maxlength="4000" rows="4">'+escHTML(m.description)+'</textarea></label>'+formatFilePicker('map','Файлы с описанием карты')+'<div class="panel-actions"><button type="submit" class="btn primary">Сохранить карту</button><button type="button" class="btn" id="map-edit-cancel">Отмена</button></div></form>':'';
- return '<h3>Управление картами</h3><form id="side-names"><label>Название стороны А <input name="a" maxlength="60" required value="'+escHTML(names[1])+'"></label><label>Название стороны Б <input name="b" maxlength="60" required value="'+escHTML(names[2])+'"></label>'+activeSides().filter(id=>id>2).map(id=>'<label>Сторона <span class="side-dot" style="background:'+palette[id]+'"></span> <input name="side-'+id+'" maxlength="60" required value="'+escHTML(names[id])+'"></label>').join('')+'<button class="btn">Сохранить названия сторон</button></form>'+ (activeSides().length<8?'<form id="side-add-form"><label>Новая сторона <input id="side-add-name" maxlength="60" required></label><button class="btn" type="submit">Добавить сторону</button></form>':'')+'<p class="note">Игроки видят только закреплённую карту. '+pinMessage+'</p>'+form+rows.join('')+(removed.length?'<details><summary>Удалённые из списка · '+removed.length+'</summary>'+removed.join('')+'</details>':'');
+ const locked=hasCampaignPlay(panelData);
+ const currentMap='<div class="campaign-map-current"><strong>Игроки видят: '+escHTML(mapRecord(PRIMARY_MAP).name)+'</strong><p class="note">'+(locked?'Смена карты недоступна, пока у текущего сезона есть матчи или закрытый тур. Можно выбрать другую карту в новом сезоне.':'Чтобы сменить карту, нажми «Закрепить для игроков» напротив другой. Прежняя открепится сама.')+'</p></div>';
+ return '<h3>Карты кампании</h3>'+currentMap+form+rows.join('')+(removed.length?'<details><summary>Удалённые из списка · '+removed.length+'</summary>'+removed.join('')+'</details>':'')+'<hr><h3>Стороны</h3><form id="side-names"><label>Название стороны А <input name="a" maxlength="60" required value="'+escHTML(names[1])+'"></label><label>Название стороны Б <input name="b" maxlength="60" required value="'+escHTML(names[2])+'"></label>'+activeSides().filter(id=>id>2).map(id=>'<label>Сторона <span class="side-dot" style="background:'+palette[id]+'"></span> <input name="side-'+id+'" maxlength="60" required value="'+escHTML(names[id])+'"></label>').join('')+'<button class="btn">Сохранить названия сторон</button></form>'+ ((activeSides().length+Object.keys(panelData.retiredSides??{}).length)<8?'<form id="side-add-form"><label>Новая сторона <input id="side-add-name" maxlength="60" required></label><button class="btn" type="submit">Добавить сторону</button></form>':'')+sideRemovalControls();
+}
+function sideRemovalControls(){
+ const map=current===PRIMARY_MAP?territoryState():primaryTerritories;
+ const rows=activeSides().filter(id=>id>2).map(id=>{
+  const error=sideRemovalBlock(panelData,map,id);
+  return '<div class="manage-row"><span>'+escHTML(names[id])+(error?'<br><small>'+escHTML(error)+'</small>':'')+'</span><button type="button" class="btn" data-side-remove="'+id+'"'+(error?' disabled':'')+'>Удалить сторону</button></div>';
+ });
+ const retired=Object.entries(panelData.retiredSides??{}).map(([id,name])=>'<div class="manage-row"><span>'+escHTML(name)+' · сохранена в истории</span><button type="button" class="btn" data-side-restore="'+id+'">Вернуть сторону</button></div>');
+ return rows.join('')+(retired.length?'<details><summary>Стороны в архиве</summary>'+retired.join('')+'</details>':'');
 }
 function wireMapManager(msg,autoFocus){
  const box=$('panel-content');
@@ -1354,7 +1450,7 @@ function wireMapManager(msg,autoFocus){
  sideForm.onsubmit=e=>{
   e.preventDefault();
   const data=new FormData(sideForm),ids=activeSides(), values=ids.map(id=>String(data.get(id===1?'a':id===2?'b':'side-'+id)??'').trim());
-  if(values.some(v=>!v||v.length>60)||new Set(values.map(v=>v.toLocaleLowerCase('ru'))).size!==ids.length){msg('У каждой стороны должно быть своё название.');return;}
+  if(values.some(v=>!v||v.length>60)||new Set([...values,...Object.values(panelData.retiredSides??{})].map(v=>v.toLocaleLowerCase('ru'))).size!==ids.length+Object.keys(panelData.retiredSides??{}).length){msg('У каждой стороны должно быть своё название.');return;}
   const before={sideNames:panelData.sideNames??[],extraSides:panelData.extraSides??{}};
   panelData.sideNames=values.slice(0,2);
   panelData.extraSides=Object.fromEntries(ids.slice(2).map((id,i)=>[id,values[i+2]]));
@@ -1362,14 +1458,35 @@ function wireMapManager(msg,autoFocus){
   renderPublic();msg('Названия сторон сохранены.');
  };
  $('side-add-form')?.addEventListener('submit',e=>{
-  e.preventDefault();const name=$('side-add-name').value.trim(),now=activeSides(),id=[3,4,5,6,7,8].find(x=>!now.includes(x));
+  e.preventDefault();const name=$('side-add-name').value.trim(),now=activeSides(),id=[3,4,5,6,7,8].find(x=>!now.includes(x)&&!panelData.retiredSides?.[x]);
   if(!id){msg('Можно добавить не более восьми сторон.');return;}
-  if(!name||now.some(x=>names[x].toLocaleLowerCase('ru')===name.toLocaleLowerCase('ru'))){msg('Введи новое название стороны.');return;}
+  if(!name||[...now.map(x=>names[x]),...Object.values(panelData.retiredSides??{})].some(x=>x.toLocaleLowerCase('ru')===name.toLocaleLowerCase('ru'))){msg('Введи новое название стороны.');return;}
   const before={extraSides:panelData.extraSides?structuredClone(panelData.extraSides):{}};
   (panelData.extraSides??={})[id]=name;
   if(!tallyChanges('Добавлена сторона',name,before)){msg('Сервер не сохранил сторону.');return;}
   panelSection('maps');$('panel-msg').textContent='Сторона добавлена. Теперь в неё можно записывать участников и назначать владения.';
  });
+ for(const b of box.querySelectorAll('[data-side-remove],[data-side-restore]'))b.onclick=()=>{
+  const restore=Boolean(b.dataset.sideRestore),id=Number(b.dataset.sideRestore||b.dataset.sideRemove);
+  if(!canEdit||preview||mapBusy()||mapSaving||missionSaving)return msg('Дождись сохранения изменений.');
+  if(!supportedSide(id)||id<3)return;
+  const name=(restore?panelData.retiredSides:panelData.extraSides)?.[id];
+  if(!name)return;
+  const blocked=restore?'':sideRemovalBlock(panelData,current===PRIMARY_MAP?territoryState():primaryTerritories,id);
+  if(blocked)return msg(blocked);
+  if(restore&&activeSides().some(x=>names[x].toLocaleLowerCase('ru')===name.toLocaleLowerCase('ru')))return msg('Название уже занято. Переименуй действующую сторону.');
+  const historical=!restore&&sideHasHistory(panelData,id);
+  if(!confirm((restore?'Вернуть сторону «':'Удалить сторону «')+name+'»?'+(historical?' Записи прошлых матчей останутся.':'')))return;
+  const previous={extraSides:panelData.extraSides,retiredSides:panelData.retiredSides,audit:panelData.audit.slice()};
+  panelData.extraSides={...panelData.extraSides};panelData.retiredSides={...panelData.retiredSides};
+  if(restore){delete panelData.retiredSides[id];panelData.extraSides[id]=name;}
+  else{delete panelData.extraSides[id];if(historical)panelData.retiredSides[id]=name;}
+  audit(restore?'Возвращена сторона':'Удалена сторона',name);
+  if(!commitState({type:restore?'restore-side':'remove-side',id})){Object.assign(panelData,previous);return msg('Изменение не сохранено. Подтяни данные и проверь участников, бои и карту.');}
+  if(!restore&&brush===String(id))chooseBrush('off');
+  renderPublic();panelSection('maps');
+  $('panel-msg').textContent=restore?'Сторона возвращена.':historical?'Сторона удалена из кампании, история сохранена.':'Сторона удалена. Её цвет можно использовать для новой стороны.';
+ };
  const update=(action,i,m,message)=>{
   const previous=mapPrefs[i],logs=panelData.audit.slice();
   mapPrefs[i]=m;audit(action,m.name);
