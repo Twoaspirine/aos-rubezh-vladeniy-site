@@ -891,7 +891,7 @@ const resultLabels=['Назначен','Победа А','Победа Б','Ни
 const gameSide=(game,which)=>Number(game?.[which+'Side'])||(which==='a'?1:2);
 const winnerOf=game=>game.result==='Победа А'?gameSide(game,'a'):game.result==='Победа Б'?gameSide(game,'b'):0;
 const gameOutcome=game=>game.result==='Победа А'?'Победа: '+game.a:game.result==='Победа Б'?'Победа: '+game.b:game.result;
-let editingPerson=null,editingGame=null,removeGame=null,preferredHex=0;
+let editingPerson=null,editingGame=null,removeGame=null,resetGame=null,preferredHex=0;
 function freshId(type){return type+'-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2))}
 function applyLegacy(){
  panelData.people??=[];panelData.matches??=[];panelData.audit??=[];
@@ -928,6 +928,25 @@ function tallyChanges(action,detail,before){
  if(!ok){Object.assign(panelData,before);panelData.audit=logs;}
  renderPublic();
  return ok;
+}
+// A match result takes precedence over an existing manual value for the same
+// tile and tour. Keep the prior value so reversing the result can restore it.
+function releaseMatchClaim(g){
+ const claim=g?.beforeResultOwner;
+ if(!claim||claim.hex!==g.hex)return;
+ const owners=(panelData.territoryOverrides??={})[g.tour]??={};
+ if(!Object.hasOwn(owners,g.hex))owners[g.hex]=claim.side;
+ delete g.beforeResultOwner;
+}
+function claimMatchOwnership(g){
+ if(!winnerOf(g)||!g.hex)return;
+ const owners=panelData.territoryOverrides?.[g.tour];
+ if(!Object.hasOwn(owners??{},g.hex))return;
+ g.beforeResultOwner={hex:g.hex,side:owners[g.hex]};
+ delete owners[g.hex];
+}
+function beforeMatchChange(){
+ return {matches:structuredClone(panelData.matches),territoryOverrides:structuredClone(panelData.territoryOverrides)};
 }
 function describeGame(g){
  return (g.hex?'Гекс '+numberOf(g.hex)+' · ':'Гекс не указан · ')+g.a+' против '+g.b+' · '+gameOutcome(g);
@@ -971,7 +990,7 @@ function formatExtra(kind){
  const locked=!canChangeRound(tourValue);
  const visible=panelData.matches.filter(x=>x.tour===tourValue);
  const pendingActions=x=>x.result!=='Назначен'?'':(x.startedAt?'<strong class="note" role="status">Идёт бой</strong>':(!getRound(x.tour)?.closed?'<button type="button" class="btn" data-game-start="'+escHTML(x.id)+'">Начать бой</button>':''))+'<button type="button" class="btn primary" data-game-result="'+escHTML(x.id)+'">Внести результат</button>';
- const rows=visible.map(x=>'<div class="manage-row"><span>'+escHTML(describeGame(x))+'</span>'+(!locked?'<div class="panel-actions">'+pendingActions(x)+'<button type="button" class="btn" data-game-edit="'+escHTML(x.id)+'">' +(x.result==='Назначен'?'✎ Изменить пару':'✎ Изменить результат')+'</button><button type="button" class="btn" data-game-delete="'+escHTML(x.id)+'">'+(removeGame===x.id?'Подтвердить скрытие':'Скрыть')+'</button></div>':'')+'</div>').join('');
+ const rows=visible.map(x=>'<div class="manage-row"><span>'+escHTML(describeGame(x))+'</span>'+(!locked?'<div class="panel-actions">'+pendingActions(x)+'<button type="button" class="btn" data-game-edit="'+escHTML(x.id)+'">' +(x.result==='Назначен'?'✎ Изменить пару':'✎ Изменить результат')+'</button><button type="button" class="btn" data-game-delete="'+escHTML(x.id)+'">'+(removeGame===x.id?'Подтвердить удаление':'Удалить пару')+'</button>'+(!getRound(x.tour)?.closed&&x.result!=='Назначен'?'<button type="button" class="btn" data-game-reset="'+escHTML(x.id)+'">'+(resetGame===x.id?'Подтвердить сброс':'Сбросить результат')+'</button>':'')+(removeGame===x.id||resetGame===x.id?'<button type="button" class="btn" data-game-cancel-action>Отмена</button>':'')+'</div>':'')+'</div>').join('');
  const form=locked?'<p class="note">Тур закрыт. Записи доступны только для просмотра.</p>':
   '<form id="games-form"><h4>'+(g?'Редактировать запись':'Назначить бой 1 на 1')+'</h4><label>Гекс <select id="game-hex"><option value="">Выбери гекс</option>'+grid.map(t=>option(t.id,'Гекс '+numberOf(t.id),t.id===(g?.hex||preferredHex))).join('')+'</select></label><div class="panel-row"><label>Игрок 1 <select id="game-a" required><option value="">Выбери игрока</option>'+playerOptions('a')+'</select></label><label>Игрок 2 <select id="game-b" required><option value="">Выбери игрока</option>'+playerOptions('b')+'</select></label></div>'+(g||getRound(tourValue)?.closed?'<label>Результат <select id="game-result">'+resultLabels.filter(r=>!getRound(tourValue)?.closed||r!=='Назначен').map(r=>option(r,r==='Победа А'?'Победа: '+(g?.a??'игрок 1'):r==='Победа Б'?'Победа: '+(g?.b??'игрок 2'):r,g?.result===r)).join('')+'</select></label>':'<p class="note">Сначала сохрани пару. После игры открой её и выбери победителя.</p>')+
   '<div class="panel-actions"><button class="btn primary">'+(g?'Сохранить запись':'Назначить бой')+'</button>'+(g?'<button class="btn" type="button" id="game-cancel">Отмена</button>':'')+'</div></form>';
@@ -979,7 +998,7 @@ function formatExtra(kind){
   '<p><button class="btn" id="games-people">Перейти к участникам</button></p>';
 }
 function wireExtra(kind,msg){
- const reset=()=>{editingGame=null;preferredHex=0;removeGame=null};
+ const reset=()=>{editingGame=null;preferredHex=0;removeGame=null;resetGame=null};
  const refreshPane=(message,ok=true)=>{panelSection(kind);$('panel-msg').textContent=ok?message:'Сервер не подтвердил сохранение. Проверь связь и подтяни изменения.'};
  if(kind==='people'){
   $('people-cancel')?.addEventListener('click',()=>{editingPerson=null;panelSection(kind)});
@@ -1053,10 +1072,22 @@ function wireExtra(kind,msg){
   $('panel-content').querySelectorAll('[data-game-delete]').forEach(b=>b.onclick=()=>{
    const id=b.dataset.gameDelete,g=panelData.matches.find(x=>x.id===id);
    if(!g||!canChangeRound(g.tour))return;
-   if(removeGame!==id){removeGame=id;refreshPane('Подтверди удаление. Если был выбран победитель, карта пересчитается.');return}
-   const before={matches:panelData.matches};
+   if(removeGame!==id){removeGame=id;resetGame=null;refreshPane('Подтверди удаление пары и результата. Владение гексом будет пересчитано.');return}
+   const before=beforeMatchChange();
+   releaseMatchClaim(g);
    panelData.matches=panelData.matches.filter(x=>x.id!==id);reset();
-   refreshPane('Запись удалена. Карта пересчитана.',tallyChanges('Удалена запись тура '+g.tour,describeGame(g),before));
+   refreshPane('Пара удалена. Карта пересчитана.',tallyChanges('Удалена пара тура '+g.tour,describeGame(g),before));
+  });
+  $('panel-content').querySelectorAll('[data-game-cancel-action]').forEach(b=>b.onclick=()=>{
+   resetGame=removeGame=null;panelSection(kind);
+  });
+  $('panel-content').querySelectorAll('[data-game-reset]').forEach(b=>b.onclick=()=>{
+   const id=b.dataset.gameReset,g=panelData.matches.find(x=>x.id===id&&x.tour===tourValue);
+   if(!g||!canChangeRound(g.tour)||getRound(g.tour)?.closed||g.result==='Назначен')return;
+   if(resetGame!==id){resetGame=id;removeGame=null;refreshPane('Подтверди сброс результата. Игроки и гекс останутся в паре.');return}
+   const before=beforeMatchChange(),previous=describeGame(g);
+   releaseMatchClaim(g);g.result='Назначен';delete g.startedAt;layer='owned';reset();
+   refreshPane('Результат сброшен. Пара сохранена, карта пересчитана.',tallyChanges('Сброшен результат тура '+g.tour,previous,before));
   });
   const form=$('games-form');
   if(!form)return;
@@ -1081,8 +1112,11 @@ function wireExtra(kind,msg){
    if(!resultLabels.includes(result))return;
    if(getRound(tour).closed&&result==='Назначен'){msg('Для закрытого тура укажи итог матча.');return}
    const update={id:old?.id||freshId('g'),tour,hex,aId:a.id,bId:b.id,a:a.name,b:b.name,aSide:a.side,bSide:b.side,result};
-   const previous=old?describeGame(old):'',before={matches:structuredClone(panelData.matches)};
+   const previous=old?describeGame(old):'',before=beforeMatchChange();
+   if(old&&(old.hex!==hex||!winnerOf(update)))releaseMatchClaim(old);
    if(old)Object.assign(old,update);else panelData.matches.push(update);
+   if(old&&result==='Назначен'&&before.matches.find(g=>g.id===old.id)?.result!=='Назначен')delete old.startedAt;
+   claimMatchOwnership(old??update);
    if(old)layer='owned';
    reset();
    refreshPane(old?'Запись сохранена. Владение пересчитано.':'Пара назначена. Владение пока не меняется.',tallyChanges(old?'Изменена запись тура '+tour:'Назначен бой тура '+tour,previous?(previous+' → '+describeGame(update)):describeGame(update),before));
