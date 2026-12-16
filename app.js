@@ -200,7 +200,9 @@ function updateTileContent(){
  if(!n)return;
  syncCard();
  $('tile-title').textContent='Гекс '+numberOf(n);
- $('tile-object').textContent=artMapId()===3&&labels[n]&&objectAt(n)==='Крепость'?'Главная крепость · '+names[n===17?1:2]:objectAt(n)||'Объект не отмечен';
+ const label=objectAt(n),type=keyForObject[label];
+ $('tile-object').textContent=artMapId()===3&&labels[n]&&label==='Крепость'?'Главная крепость · '+names[n===17?1:2]:
+   type?label+' · '+variantLabel(type):label||'Объект не отмечен';
  $('tile-effect').textContent=objectAt(n)?displayCopy(keyForObject[objectAt(n)]):'Игровой объект не назначен.';
  $('tile-effect').hidden=!$('tile-effect').textContent;
 }
@@ -237,7 +239,7 @@ const vectors=[[35.35,-60.7],[70.7,0],[35.35,60.7],[-35.35,60.7],[-70.7,0],[-35.
 function svgNode(t, attrs){const node=document.createElementNS(NAMESPACE,t);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
 function vertex(t,i){const a=Math.PI*i/3;return [+(t.x+39.6*Math.sin(a)).toFixed(2),+(t.y-39.6*Math.cos(a)).toFixed(2)];}
 let playOwners=new Map(), preview=null, visibleSnapshot=null;
-let layer='owned', edit=false, selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
+let layer='owned', edit=false, objectPlacement=false, selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
 const defaults=Object.fromEntries([...upperExample].map(id=>[id,1]).concat([...lowerExample].map(id=>[id,2])));
 let starts={}, results={}, startConfigured=boot.map?.startConfigured===true;
 function safeAssignments(input){
@@ -323,7 +325,7 @@ window.addEventListener('beforeunload',event=>{
  if(mapBusy()){event.preventDefault();event.returnValue='';}
 });
 document.addEventListener('click',event=>{
- if(!mapBusy()||!event.target.closest?.('#organizer, #open-organizer, .inline-edit, [data-edit-card], .style, #tile-pair, #edit-toggle, .bar form, #online-sync + button'))return;
+ if(!mapBusy()||!event.target.closest?.('#organizer, #open-organizer, .inline-edit, [data-edit-card], .style, #tile-pair, #edit-toggle, #place-map-objects, .bar form, #online-sync + button'))return;
  event.preventDefault();event.stopImmediatePropagation();
 },true);
 const owner=(id)=>(current===PRIMARY_MAP?playOwners.get(id):undefined)??(visibleSnapshot?.results??results)[id]??(visibleSnapshot?.starts??starts)[id]??(showExample()?defaults[id]:0)??0;
@@ -392,14 +394,17 @@ function syncCard(){
  const currentOwner=owner(selectedHex);
  $('tile-zone').textContent='Зона: '+names[currentOwner]+'.';
  $('tile-editor').hidden=!edit;
- $('tile-back').textContent=edit?'← К карте без сохранения':'← К карте';
+ $('tile-back').textContent=edit&&!objectPlacement?'← К карте без сохранения':'← К карте';
+ $('tile-back').setAttribute('aria-label',edit?'К карте без сохранения':'К карте');
  $('assign-label').textContent='Владелец';
  $('assign-side').value=String(currentOwner);
  $('save-tile').textContent='Сохранить гекс';
  const manual=panelData.territoryOverrides?.[tourValue];
  $('undo-result').hidden=current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)?false:!Object.hasOwn(results,selectedHex);
  $('undo-result').textContent='Отменить ручное владение';
+ $('tile-ownership-tools').hidden=objectPlacement;
  $('assign-object').value=objectAt(selectedHex);
+ updateObjectPicker();
  $('move-object-panel').hidden=!objectAt(selectedHex);
  $('move-target').value='';
  $('edit-status').textContent='';
@@ -449,23 +454,28 @@ function refresh(){
  $('count-n').textContent='Нейтрально';
  $('total-n').textContent=counts[0];
  $('map-layer-caption').textContent=showExample()?'Владение · стартовая схема':'Владение';
- $('edit-toggle').setAttribute('aria-pressed',String(edit));
- $('edit-toggle').textContent=edit?'Закрыть редактор карты':'Редактор карты';
- $('brush-bar').hidden=!edit; $('mapbox').classList.toggle('paint',edit&&brush!=='off');
+ const placement=!!(edit&&objectPlacement);
+ $('edit-toggle').setAttribute('aria-pressed',String(edit&&!placement));
+ $('edit-toggle').textContent=edit&&!placement?'Закрыть редактор карты':'Редактор карты';
+ $('place-map-objects').hidden=!canEdit||!!preview;
+ $('place-map-objects').setAttribute('aria-pressed',String(placement));
+ $('place-map-objects').textContent=placement?'Завершить расстановку':'Расставить объекты';
+ $('place-map-help').hidden=!placement;
+ $('brush-bar').hidden=!edit||placement; $('mapbox').classList.toggle('paint',edit&&brush!=='off');
  document.querySelectorAll('.brush').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.brush===brush)));
  $('undo').disabled=!undoStack.length; $('redo').disabled=!redoStack.length;
  renderObjects();
- $('border-note').textContent=edit?(layer==='start'?'Выбери гекс и назначь стартовую сторону. Изменения сохраняются в общем журнале.':'Выбери гекс, чтобы изменить владельца или объект. Результат боя в журнале сохранится.'):(showExample()?'Синий — сторона А, оранжевый — сторона Б. Реальная стартовая разметка ещё не задана.':layer==='start'?'Показана сохранённая стартовая разметка.':counts.slice(1).every(n=>n===0)?'Владений на этот тур пока нет.':'Показаны владения на выбранный тур.');
+ $('border-note').textContent=placement?'Расстановка объектов не меняет сторону гекса.':edit?(layer==='start'?'Выбери гекс и назначь стартовую сторону. Изменения сохраняются в общем журнале.':'Выбери гекс, чтобы изменить владельца или объект. Результат боя в журнале сохранится.'):(showExample()?'Синий — сторона А, оранжевый — сторона Б. Реальная стартовая разметка ещё не задана.':layer==='start'?'Показана сохранённая стартовая разметка.':counts.slice(1).every(n=>n===0)?'Владений на этот тур пока нет.':'Показаны владения на выбранный тур.');
  if(selectedHex)updateTileContent();
 }
-$('edit-toggle').addEventListener('click',()=>{if(!canEdit)return;edit=!edit;brush='off';refresh()});
+$('edit-toggle').addEventListener('click',()=>{if(!canEdit||preview||mapBusy())return;edit=objectPlacement?true:!edit;objectPlacement=false;brush='off';refresh()});
 function setOwner(id,side){
  if(current!==PRIMARY_MAP){results[id]=side;return;}
  const overrides=(panelData.territoryOverrides??={})[tourValue]??={};
  overrides[id]=side;
 }
 $('save-tile').addEventListener('click',()=>{
- if(!edit||!selectedHex)return;
+ if(!edit||objectPlacement||!selectedHex)return;
  const side=+$('assign-side').value,object=$('assign-object').value;
  if(side!==0&&!activeSides().includes(side))return;
  const previous=owner(selectedHex);
@@ -475,7 +485,7 @@ $('save-tile').addEventListener('click',()=>{
  });
 });
 $('undo-result').addEventListener('click',()=>{
- if(!edit||!selectedHex)return;
+ if(!edit||objectPlacement||!selectedHex)return;
  apply(()=>{
   const manual=panelData.territoryOverrides?.[tourValue];
   if(current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)){delete manual[selectedHex];return;}
@@ -526,6 +536,11 @@ $('undo').onclick=()=>historyStep(undoStack,redoStack);
 $('redo').onclick=()=>historyStep(redoStack,undoStack);
 function chooseBrush(v){brush=v;if(v!=='off')tiles.forEach(x=>x.classList.remove('selected'));refresh();$('brush-status').textContent=v==='off'?'Кисть выключена. Клик по гексу откроет карточку.':'Выбрано: '+names[+v]+'. Клик по гексу сразу применяет цвет.';}
 document.querySelectorAll('.brush').forEach(b=>b.onclick=()=>chooseBrush(b.dataset.brush));
+$('place-map-objects').onclick=()=>{
+ if(!canEdit||preview||mapBusy()||mapSaving||missionSaving)return;
+ objectPlacement=!(edit&&objectPlacement);edit=objectPlacement;brush='off';refresh();
+ if(objectPlacement){$('mapbox').scrollIntoView({block:'nearest'});}
+};
 function tileAction(n,open){
  if(!edit||brush==='off'||open){card(n);return}
  const v=+brush;
@@ -533,7 +548,7 @@ function tileAction(n,open){
  apply(()=>{if(v!==owner(n))setOwner(n,v)},true);
 }
 document.addEventListener('keydown',e=>{
- if(!edit||$('territory').open||!$('organizer').hidden||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable)return;
+ if(!edit||objectPlacement||$('territory').open||!$('organizer').hidden||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)||e.target.isContentEditable)return;
  const ctrl=e.ctrlKey||e.metaKey,k=e.code;
  if(!ctrl&&/^Digit[0-8]$/.test(k)&&(+k.at(-1)===0||currentSides.includes(+k.at(-1)))){e.preventDefault();chooseBrush(k.at(-1));return}
  if(!ctrl&&e.key==='Escape'){chooseBrush('off');return}
@@ -552,8 +567,9 @@ document.addEventListener('keydown',e=>{
  }
 });
 $('save-object').onclick=()=>{
- if(!edit||!selectedHex)return;
+ if(!edit||!canEdit||preview||!selectedHex)return;
  const value=$('assign-object').value;
+ if(value===objectAt(selectedHex)){$('edit-status').textContent='Объект не изменился.';return;}
  apply(()=>{objects[selectedHex]=value});
 };
 $('move-object').onclick=()=>{
@@ -649,6 +665,7 @@ function panelSection(kind,reveal=false){
    content='<h3>'+h+'</h3><p class="note">Существующая версия не затирается. Черновик видит только организатор. Опубликованная версия появится с выбранного тура.</p><form id="content-editor"><label>Название <input id="draft-title" required maxlength="120" value="'+escHTML(draft?.title||'')+'"></label><div class="rule-text-field"><div class="rule-text-label"><label for="draft-text">Текст</label><button class="btn" type="button" id="rule-expand" aria-label="Развернуть редактор текста" title="Развернуть редактор текста" aria-haspopup="dialog">…</button></div><textarea id="draft-text" maxlength="18000">'+escHTML(draft?.text||'')+'</textarea></div>' +formatFilePicker('rules','Вложения регламента')+'<label>Вступает в силу с тура <select id="draft-from">'+tourOptions(start)+'</select></label><div class="panel-actions"><button class="btn" id="draft-save" type="submit">Сохранить черновик</button><button class="btn primary" id="draft-publish" type="button">Применить версию</button></div></form><h3>История версий</h3>'+(v.live.length?v.live.map(x=>'<div class="panel-line">Версия '+x.rev+' · с тура '+x.from+' · '+escHTML(x.title)+'</div>').join(''):'<p class="note">Новых версий ещё нет.</p>');
  }
  if(kind==='maps')content=mapManager();
+ if(kind==='object-guide')content=organizerObjectGuide();
  if(kind==='history'){
   const logs=[...(panelData.audit||[])].reverse();
   content='<h3>История действий</h3><p class="note">История действий организаторов.</p>'+(logs.length?logs.map(x=>'<div class="manage-row"><strong>'+escHTML(x.action)+'</strong><span>'+escHTML(new Date(x.at).toLocaleString('ru-RU'))+' · '+escHTML(x.actor||'')+' · '+escHTML(x.detail)+'</span></div>').join(''):'<p>Записей пока нет.</p>');
@@ -661,6 +678,10 @@ function panelSection(kind,reveal=false){
  const msg=x=>{$('panel-msg').textContent=x};
  if(kind==='campaign')wireCampaignSettings(msg);
  if(kind==='maps')wireMapManager(msg,reveal);
+ if(kind==='object-guide'){
+  d.querySelectorAll('[data-object-edit]').forEach(x=>x.onclick=()=>openCardEditor(x.dataset.objectEdit,+x.dataset.variant||null,true));
+  if(reveal)revealEditor($('object-guide-title'));
+ }
  if(kind==='people'||kind==='matches')wireExtra(kind,msg);
  if(reveal&&kind==='people')revealEditor($('people-form'),$('people-name'));
  if(reveal&&kind==='matches')revealEditor($('games-form')||$('games-tour'),$('game-result')||$('game-hex')||$('games-tour'));
@@ -960,7 +981,7 @@ function battleTarget(source){
  const list=visibleSnapshot?.matches??panelData.matches;
  const g=list.find(g=>g.tour===tourValue&&g.hex===source);
  box.textContent=g?'Тур '+tourValue+': '+g.a+' против '+g.b+' · '+gameOutcome(g):'';
- $('tile-pair').hidden=!edit||!!preview||!!getRound(tourValue)?.closed;
+ $('tile-pair').hidden=!edit||objectPlacement||!!preview||!!getRound(tourValue)?.closed;
  $('tile-pair').textContent=g?'Редактировать пару за этот гекс':'Назначить бой за этот гекс';
  $('tile-pair').onclick=()=>{
   if(!edit||preview||!byId.has(source)||getRound(tourValue)?.closed)return;
@@ -1170,8 +1191,8 @@ function exportRound(){
 }
 
 $('organizer').querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>panelSection(activePanel===b.dataset.panel?null:b.dataset.panel,true));
-$('panel-map').onclick=()=>{closeOrganizer();edit=true;brush='off';refresh();location.hash='map';syncDirect();};
-$('editor-back').onclick=()=>{edit=false;brush='off';refresh();openOrganizer();panelSection(null)};
+$('panel-map').onclick=()=>{closeOrganizer();edit=true;objectPlacement=false;brush='off';refresh();location.hash='map';syncDirect();};
+$('editor-back').onclick=()=>{edit=false;objectPlacement=false;brush='off';refresh();openOrganizer();panelSection(null)};
 $('player-open').onclick=()=>beginPreview(null,true);
 $('player-back').onclick=()=>endPreview(true);
 $('tour').addEventListener('change',()=>{const chosen=+$('tour').value;if(getRound(chosen)?.closed){
@@ -1234,15 +1255,47 @@ function renderCardCopies(){
   placeholder.hidden=!!displayCopy(k);
  }
 }
-function openCardEditor(key){
+function variantLabel(key,pick=iconVariant(key)){
+ return '№ '+pick+' · '+objectCardIcons[key][2][pick-1][0];
+}
+function organizerObjectGuide(){
+ return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Здесь можно выбрать один из пяти рисунков каждого типа и поменять текст. Чтобы поставить объект, используй кнопку «Расставить объекты» над картой.</p>'+
+  Object.keys(objectCardIcons).map((key,i)=>{
+   const [,,opts]=objectCardIcons[key],current=iconVariant(key);
+   const itemButtons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" data-current="'+(n+1===current)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title+(n+1===current?' · текущий':'') )+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span></button>').join('');
+   return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+escHTML(variantLabel(key))+(i>=4?' · пока только справочник':'')+'</p></div><button class="btn" type="button" data-object-edit="'+key+'">Изменить</button></div><div class="object-guide-options">'+itemButtons+'</div></div>';
+  }).join('');
+}
+function updateObjectPicker(){
+ const box=$('hex-object-picker'),select=$('assign-object'),choice=$('hex-object-choice');
+ if(!edit||!canEdit||preview){box.hidden=true;select.hidden=false;choice.hidden=true;return}
+ select.hidden=true;box.hidden=false;choice.hidden=false;
+ const selected=select.value,type=keyForObject[selected];
+ choice.textContent=type?'Выбрано: '+selected+', '+variantLabel(type)+'.':'Выбрано: без объекта.';
+ if(!box.children.length){
+  for(const opt of select.options){
+   const b=document.createElement('button');b.type='button';b.className='btn hex-object-option';b.dataset.objectValue=opt.value;
+   b.onclick=()=>{select.value=b.dataset.objectValue;updateObjectPicker()};
+   box.append(b);
+  }
+ }
+ for(const b of box.children){
+  const value=b.dataset.objectValue,key=keyForObject[value];
+  const inner=key?objectIcon(key,iconVariant(key))+'<span>'+value+'<small>'+escHTML(variantLabel(key))+'</small></span>':'<span>Без объекта</span>';
+  if(inner!==b.dataset.lastUi){b.dataset.lastUi=inner;b.innerHTML=inner}
+  b.setAttribute('aria-pressed',String(value===selected));
+ }
+}
+$('assign-object').addEventListener('change',updateObjectPicker);
+function openCardEditor(key,preset=null,fromGuide=false){
  if(!canEdit||!organizerMode||preview||!Object.hasOwn(originalCopy,key))return;
  activePanel='card:'+key;
  document.querySelectorAll('#organizer [data-panel]').forEach(x=>x.setAttribute('aria-expanded','false'));
  const content=$('panel-content');content.hidden=false;
  const config=objectCardIcons[key], current=displayCopy(key);
- const variants=config?'<fieldset class="object-icon-choices"><legend>Вариант значка</legend><div class="object-variants">'+config[2].map(([label],i)=>'<label class="object-variant"><input type="radio" name="object-icon" value="'+(i+1)+'" '+(iconVariant(key)===i+1?'checked':'')+'>'+objectIcon(key,i+1)+'<span>'+escHTML(label)+'</span></label>').join('')+'</div></fieldset>':'';
+ const variants=config?'<fieldset class="object-icon-choices"><legend>Вариант значка</legend><div class="object-variants">'+config[2].map(([label],i)=>'<label class="object-variant"><input type="radio" name="object-icon" value="'+(i+1)+'" '+((preset??iconVariant(key))===i+1?'checked':'')+'>'+objectIcon(key,i+1)+'<span>'+escHTML(label)+'</span></label>').join('')+'</div></fieldset>':'';
  content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+editorNames[key]+'</h3><p class="note">Здесь меняется карточка, а не владение гексом или результаты боёв.</p><form id="card-edit-form">'+variants+'<label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
- $('panel-back').onclick=()=>panelSection(null);
+ $('panel-back').onclick=()=>panelSection(fromGuide?'object-guide':null,fromGuide);
  const form=$('card-edit-form'),clear=$('card-clear'),field=$('card-new');
  const status=$('panel-msg');
  let confirming=false;
@@ -1886,7 +1939,7 @@ function installState(data,reopen=false){
  syncBase=structuredClone({map:data.map,panel:data.panel});serverKnown=structuredClone(syncBase);
  const nextMap=pinnedMapId(data.panel),switching=nextMap!==PRIMARY_MAP,newSeason=seasonOf(panelData)!==seasonOf(data.panel);
  panelData=structuredClone(data.panel);
- if(switching){PRIMARY_MAP=current=nextMap;brush='off';edit=false;selectedHex=0;}
+ if(switching){PRIMARY_MAP=current=nextMap;brush='off';edit=false;selectedHex=0;objectPlacement=false;}
  if(newSeason){tourValue=roundId=1;correctionTour=null;editingGame=null;preferredHex=0;}
  missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
  mapPrefs=panelData.mapPrefs??={};
