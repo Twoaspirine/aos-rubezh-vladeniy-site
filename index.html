@@ -251,7 +251,7 @@ html{overflow-anchor:none}
 .map-side>.tools #jump{width:100%}.map-side #map-current-view{min-height:44px;margin:6px 0}
 #map-view-detail{margin:5px 0}.map-side .legend{justify-content:flex-start}
 @media(min-width:1040px){
- .map-stage-layout{--stage-width:clamp(680px,calc((100dvh - 125px)*1.2685),1170px);grid-template-columns:minmax(0,var(--stage-width)) minmax(245px,320px);gap:clamp(10px,1vw,17px)}
+ .map-stage-layout{max-width:2080px;margin-inline:auto;grid-template-columns:minmax(0,2.45fr) minmax(245px,1fr);gap:clamp(10px,1vw,17px)}
  .map-board-shell{grid-column:1;grid-row:1}.map-side{grid-column:2;grid-row:1;border:1px solid #4f4a35;background:#1a221a;border-radius:10px;padding:12px}
  .map-side .border-wrap{margin:9px 0}.map-side .zone-key{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:4px 5px}
  .map-side .zone-key>span{min-width:0;max-width:100%}.map-side .legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
