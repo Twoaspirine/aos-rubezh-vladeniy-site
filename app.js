@@ -813,23 +813,7 @@ function panelSection(kind,reveal=false){
  if(kind==='maps')wireMapManager(msg,reveal);
  if(kind==='object-guide'){
   d.querySelectorAll('[data-object-edit]').forEach(x=>x.onclick=()=>openCardEditor(x.dataset.objectEdit,+x.dataset.variant||null,true));
-  const hide=$('hide-all-icons'),cancel=$('cancel-hide-icons');
-  let confirmed=false;
-  if(hide&&cancel){
-   cancel.onclick=()=>{confirmed=false;cancel.hidden=true;hide.textContent='Скрыть все значки';msg('');};
-   hide.onclick=()=>{
-    if(!visibilitySupported||!canEdit||preview||mapBusy()||mapSaving||missionSaving)return;
-    if(!confirmed){confirmed=true;cancel.hidden=false;hide.textContent='Подтвердить скрытие';msg('Игроки не увидят значки и описания. Расстановка и тексты сохранятся.');return;}
-    const before=panelData.objectVisibility;
-    panelData.objectVisibility=objectVisibility=Object.fromEntries(allObjectIds().map(id=>[id,'hidden']));
-    if(!storePanel()){
-     if(before===undefined)delete panelData.objectVisibility;else panelData.objectVisibility=before;
-     objectVisibility=before??{};msg('Не удалось сохранить видимость.');return;
-    }
-    renderCardCopies();
-    panelSection('object-guide');$('panel-msg').textContent='Все значки скрыты. Нужный можно открыть отдельно.';
-   };
-  }
+  wireObjectBulk(d);
   if(reveal)revealEditor($('object-guide-title'));
  }
  if(kind==='people'||kind==='matches')wireExtra(kind,msg);
@@ -1460,14 +1444,69 @@ function renderCardCopies(){
 function variantLabel(key,pick=iconVariant(key)){
  return '№ '+pick+' · '+objectCardIcons[key][2][pick-1][0];
 }
-function allObjectIds(){return Object.keys(objectCardIcons).flatMap(key=>objectCardIcons[key][2].map((_,i)=>key+':'+(i+1)));}
+function allObjectIds(){return Object.keys(objectCardIcons).flatMap(key=>objectIdsFor(key));}
+function objectIdsFor(scope){return scope==='all'?allObjectIds():Object.hasOwn(objectCardIcons,scope)?objectCardIcons[scope][2].map((_,i)=>scope+':'+(i+1)):[];}
+function objectBulkControls(scope){
+ const all=scope==='all', ids=objectIdsFor(scope);
+ const shown=ids.filter(id=>entryMode(id)==='public').length,hidden=ids.filter(id=>entryMode(id)==='hidden').length;
+ const button=(mode,text,disabled)=>'<button class="btn" type="button" id="object-bulk-'+scope+'-'+mode+'" data-bulk-object="'+mode+'" '+(disabled||!visibilitySupported?'disabled':'')+'>'+text+'</button>';
+ return '<div class="object-bulk-row" data-object-scope="'+scope+'"><div class="object-bulk-actions">'+
+  button('public',all?'Показать все значки':'Показать ряд',shown===ids.length)+
+  button('hidden',all?'Скрыть все значки':'Скрыть ряд',hidden===ids.length)+
+  '<button class="btn" type="button" data-bulk-cancel hidden>Отмена</button></div><p class="note bulk-object-note">Открыто с описаниями: '+shown+' из '+ids.length+'.'+(hidden?' Скрыто: '+hidden+'.':'')+'</p>'+
+  '<p class="note" role="status" data-bulk-status hidden></p></div>';
+}
+function wireObjectBulk(root){
+ let pending=null;
+ function reset(){
+  if(!pending)return;
+  pending.button.textContent=pending.label;pending.cancel.hidden=true;
+  pending.status.textContent='';pending.status.hidden=true;pending=null;
+ }
+ for(const row of root.querySelectorAll('[data-object-scope]')){
+  const scope=row.dataset.objectScope, ids=objectIdsFor(scope), status=row.querySelector('[data-bulk-status]'),cancel=row.querySelector('[data-bulk-cancel]');
+  cancel.onclick=()=>{const anchor=pending?.button;reset();safePanelFocus(anchor);};
+  for(const button of row.querySelectorAll('[data-bulk-object]')){
+   button.onclick=()=>{
+    if(!visibilitySupported||!canEdit||preview||mapBusy()||mapSaving||missionSaving)return;
+    const mode=button.dataset.bulkObject;
+    if(!ids.length||!['public','hidden'].includes(mode))return;
+    if(pending?.button!==button){
+     reset();
+     pending={button,cancel,status,label:button.textContent};
+     cancel.hidden=false;status.hidden=false;
+     button.textContent=mode==='public'?'Подтвердить показ':'Подтвердить скрытие';
+     status.textContent=mode==='public'?'Игроки увидят значки и их описания сразу, в том числе уже поставленные отметки.':'Значки и описания исчезнут у игроков. Расстановка и тексты сохранятся.';
+     return;
+    }
+    const before=panelData.objectVisibility, flags={...before};
+    for(const id of ids){if(mode==='public')delete flags[id];else flags[id]='hidden';}
+    panelData.objectVisibility=objectVisibility=flags;
+    if(!storePanel()){
+     if(before===undefined)delete panelData.objectVisibility;else panelData.objectVisibility=before;
+     objectVisibility=before??{};
+     status.textContent='Не удалось сохранить видимость. Расстановка не изменена.';
+     return;
+    }
+    const top=$('organizer').scrollTop;
+    renderCardCopies();
+    panelSection('object-guide');
+    $('organizer').scrollTop=top;
+    const newRow=$('panel-content').querySelector('[data-object-scope="'+scope+'"]');
+    const result=newRow.querySelector('[data-bulk-status]');
+    result.hidden=false;
+    result.textContent=mode==='public'?'Значки и описания открыты игрокам.':'Значки и описания скрыты от игроков.';
+    safePanelFocus(newRow.querySelector('button:not(:disabled):not([hidden])'));
+   };
+  }
+ }
+}
 function organizerObjectGuide(){
- const hidden=allObjectIds().filter(id=>entryMode(id)==='hidden').length;
- return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить описание или настроить, что видят игроки.</p><div class="object-bulk-actions"><button type="button" class="btn" id="hide-all-icons" '+(!visibilitySupported||hidden===35?'disabled':'')+'>Скрыть все значки</button><button type="button" class="btn" id="cancel-hide-icons" hidden>Отмена</button></div><p class="note">Скрыто от игроков: '+hidden+' из 35. Чтобы открыть один, выбери его и сохрани видимость.</p>'+
+ return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Управляй видимостью всего справочника, отдельного ряда или одного значка.</p>'+objectBulkControls('all')+
   Object.keys(objectCardIcons).map((key,i)=>{
    const [,,opts]=objectCardIcons[key];
    const buttons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title)+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span>'+(entryMode(key+':'+(n+1))==='public'?'':'<span class="note">'+visibilityLabel(entryMode(key+':'+(n+1)))+'</span>')+'</button>').join('');
-   return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+(i>=4?'Дополнительные метки':'Постоянные объекты')+'</p></div></div><div class="object-guide-options">'+buttons+'</div></div>';
+   return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+(i>=4?'Дополнительные метки':'Постоянные объекты')+'</p></div></div>'+objectBulkControls(key)+'<div class="object-guide-options">'+buttons+'</div></div>';
   }).join('');
 }
 function groupsFor(slot){return Object.keys(objectCardIcons).filter(key=>baseObjectKeys.has(key)===(slot==='main'));}
