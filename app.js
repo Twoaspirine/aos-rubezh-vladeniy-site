@@ -180,6 +180,32 @@ const maps=[{"src": "./assets/map-305b2f80d8.webp", "name": "Северный р
 
 // Исходные описания и интерактивная карта
 const objectEffects={"Крепость": "Точка обороны. При атаке по этому гексу играете согласованный сценарий обороны. Без автоматического бонуса к броскам или очкам.", "Руины": "Точка разведки. Спор за руины можно связать со сценарием поиска реликвии или контроля цели. Бонус к счёту отдельно не начислять.", "Врата Царств": "", "Место Силы": "Сюжетная цель на карте. Если клуб захочет награду за удержание, выбрать её и лимит отдельно. В текущем предпросмотре бонуса нет."};
+const keyForObject={'Крепость':'fort-text','Руины':'ruins-text','Врата Царств':'gate-text','Место Силы':'power-text'};
+const editorNames={'matches-text':'Матчи','attack-text':'Атака и оборона','territory-text':'Территории','fort-text':'Крепость','ruins-text':'Руины','gate-text':'Врата Царств','power-text':'Место Силы','event-text':'Событие','relic-text':'Реликвия','omen-text':'Знамение'};
+const objectCardIcons={"fort-text":["#e7c786",1,[["Бастион","M4 27V9h5v5h5V9h5v5h5V9h4v18H4Zm9 0v-7h6v7"],["Двойная башня","M3 27V8h7v4h12V8h7v19H3Zm8 0v-5a5 5 0 0 1 10 0v5M6 17h1m18 0h1"],["Цитадель","M3 27h26V15l-7-5-6 4-6-4-7 5v12Zm10 0v-6a3 3 0 0 1 6 0v6M12 12V6h8v6m-4-6V3l6 1-6 2"],["Крепостные ворота","M4 27V7h5v5h4V7h6v5h4V7h5v20H4Zm6 0v-6a6 6 0 0 1 12 0v6M13 21h6m-6 3h6m-3-7v10"],["Донжон","M8 28h16l-2-12V5h-4v4h-4V5h-4v11L8 28Zm5 0v-6h6v6m-6-13v2m6-2v2"]]],"ruins-text":["#d7ab8b",2,[["Разбитая арка","M3 27h26M6 27V14l4-7 5-2-2 6 3 3m10 13V14l-4-7-4-2v6l-3 3m-4 13v-9l2-3m8 12v-9l-2-3"],["Две колонны","M3 27h26M6 27V8l3 2 3-4v21M20 27V13l4-5 3 3v16m-17-10H7m17 4h3"],["Обвал","M3 27h26M5 26v-6h8m-2 0 2-7h7v13m-4-13V6h9v12m-5 2h7v7m-13-7 3 3-2 4"],["Павший шпиль","M3 27h26m-21 0V15l7-9 5 6-4 3 3 4m3 8v-9l4 4v5m-14-1v-5h4v5"],["Осколки стены","M3 27h26M6 27V10h5v5h4v-3l5 4v3h6v8M6 21h7m-1-6v6m8-3v5m3 4v-4h3"]]],"gate-text":["#9fdce1",1,[["Рунная арка","M5 27V15a11 11 0 0 1 22 0v12H5Zm5 0V15a6 6 0 0 1 12 0v12m-8-10 2-3 2 3-2 4-2-4Z"],["Кольцо перехода","M10 26a11 11 0 1 1 12 0M12 24a8 8 0 1 1 8 0M5 27h22m-11-16 3 5-3 4-3-4 3-5Z"],["Раскол","M5 8v19h22V8l-5-4-4 5m-4-4-4-1-5 4Zm11 2-5 9 5-1-3 9 10-13-6 1 3-7"],["Две стелы","M4 27h5V10L6 5l-2 5v17Zm19 0h5V10l-2-5-3 5v17Zm-11-6 7-10m-7 4 7 6m-7 5h7"],["Зеркальные врата","M5 27h22V16L16 4 5 16v11Zm5 0v-9l6-7 6 7v9m-8-6 2 2 2-2-2-2-2 2Z"]]],"power-text":["#dfc2ff",1,[["Маркер цели","M5 13a11 11 0 0 1 8-8m6 0a11 11 0 0 1 8 8m0 6a11 11 0 0 1-8 8m-6 0a11 11 0 0 1-8-8m11-8 5 5-5 5-5-5 5-5ZM16 3v4m13 9h-4m-9 9v4M3 16h4"],["Рунный круг","M16 4 26 10v12l-10 6-10-6V10l10-6Zm0 6 5 6-5 6-5-6 5-6Zm-10 0 5 3m10 6 5 3m0-12-5 3m-10 6-5 3"],["Монолит","M4 26h24m-22-4h20m-16 0 1-13 5-5 5 5 1 13m-6-12v8m-3-4h6"],["Вихрь","M27 20a12 12 0 1 0-5 6m-5-17a7 7 0 1 1-7 7m9-2-3 5-3-5 3-4 3 4Z"],["Три камня","M3 26h26m-24 0 2-9 3-3 2 12m8 0 2-12 3 3 2 9m-14-12 3-9 3 9-3 5-3-5Z"]]],"event-text":["#f2aa80",1,[["Череп","M7 21a10 10 0 1 1 18 0l-4 2v4H11v-4l-4-2Zm4-6 2 2-2 2-2-2 2-2Zm10 0 2 2-2 2-2-2 2-2Zm-5 4-2 3h4l-2-3Zm-2 5v3m4-3v3"],["Череп на печати","M16 3 28 10v12l-12 7-12-7V10l12-7Zm-5 16a6 6 0 1 1 10 0l-2 1v3h-6v-3l-2-1Zm2-3h1m4 0h1"],["Треснувшая маска","M5 6h22l-2 15-9 7-9-7L5 6Zm5 8 3 2m9-2-3 2m-5 6h4m-1-16-3 6 4 4-3 6"],["Глаз","M3 16s5-8 13-8 13 8 13 8-5 8-13 8-13-8-13-8Zm13-5 3 5-3 5-3-5 3-5Zm0-7V2m0 28v-2"],["Колокол","M6 22h20l-3-4v-7a7 7 0 0 0-14 0v7l-3 4Zm7 3a3 3 0 0 0 6 0m-3-22V1"]]],"relic-text":["#f3d577",3,[["Запечатанный ковчег","M4 13h24v12H4V13Zm0 0 4-7h16l4 7M4 18h24m-14-1h4v6h-4v-6Z"],["Осколок короны","M4 8l6 5 6-8 6 8 6-5-4 16H8L4 8Zm4 12h16m-8-11-3 7 5 1-2 7"],["Реликварий","M6 27h20m-17-1V11l7-6 7 6v15H9Zm7-12 4 4-4 4-4-4 4-4Zm0-9V2"],["Запечатанный свиток","M7 7h17a3 3 0 0 1 0 6h-3v12H7a3 3 0 0 1 0-6h4V7m10 6V7m-6 6h3m-3 4h3m-3 4h3"],["Кубок","M10 5h12v10a6 6 0 0 1-12 0V5Zm0 3H5v4a5 5 0 0 0 5 5m12-9h5v4a5 5 0 0 1-5 5m-6 4v6m-6 0h12"]]],"omen-text":["#a6caae",1,[["Падающая звезда","M20 14l2 5 5 1-4 3 1 5-4-3-5 3 1-5-4-3 5-1 3-5ZM5 4l9 9M12 3l6 6M3 11l6 6"],["Лунное затмение","M26 9a11 11 0 1 0 0 14 9 9 0 0 1 0-14Zm-6 7h4m-2-2v4m5-12h3m-1-2v4"],["Дурная звезда","M16 3v26M3 16h26M7 7l18 18M25 7 7 25m9-15 6 6-6 6-6-6 6-6Z"],["Чёрное солнце","M16 8a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm0-5v2m0 22v2M3 16h2m22 0h2M7 7l2 2m14 14 2 2M7 25l2-2M23 9l2-2"],["Три знака","M16 3 28 25H4L16 3Zm0 7 3 4-3 4-3-4 3-4Zm-5 10v2m10-2v2"]]]};
+const variantDefaults={"fort-text":["Укреплённая позиция на каменном выступе. Подходит для сценария обороны рубежа.","Две башни охраняют проход. В миссии их можно считать двумя отдельными целями.","Крепость с внутренним двором. Подходит для сценария штурма или удержания центра.","Ворота в укреплённой стене. Можно сделать их целью прорыва или защиты.","Одинокая главная башня. Подходит для сценария удержания одной ключевой точки."],"ruins-text":["Разрушенная арка над старой дорогой. Под ней можно разместить цель разведки.","Пара уцелевших колонн среди развалин. Их удобно использовать как ориентир для поиска.","Завал камней перекрыл проход. Может стать местом поисковой миссии.","Упавший шпиль у разрушенного здания. Подходит как ориентир для сценария с реликвией.","Остатки стены у края руин. Здесь можно поставить цель, если это нужно сценарию."],"gate-text":["Арка с рунами. Может связать две точки, если организатор объявит маршрут.","Каменное кольцо перехода. Организатор может связать его с другими вратами.","Нестабильный разлом. Подходит как цель для миссии, в которой его нужно исследовать.","Две стелы обозначают вход. Можно назначить их ориентиром для поиска выхода.","Зеркальная арка. Может быть входом в отдельный сценарий, если это объявлено заранее."],"power-text":["Круглый маркер для цели миссии. Позволяет показать точное место на карте.","Очертания рунного круга. Подходит для сценария защиты или срыва ритуала.","Высокий камень, вокруг которого можно разыграть миссию на удержание.","Место, где сгущается магический вихрь. Подходит для задания на исследование.","Три камня образуют святилище. Организатор может привязать здесь сюжетную цель."],"event-text":["Метка дополнительного события. Название и условия задаёт организатор.","Запечатанное предупреждение. Используй для события с условием, которое объявят отдельно.","Сломанная маска на месте происшествия. Подходит для тайны, которую можно разыграть по желанию.","За этим местом кто-то наблюдает. Можно отметить точку разведки для дополнительного задания.","Сигнал тревоги. Можно отметить место, куда ведёт новое объявление организатора."],"relic-text":["Закрытый сундук. Подходит для поисковой миссии или сопровождения находки.","Осколок древнего венца. Может стать целью сюжетного задания кампании.","Футляр со священной реликвией. Подходит для миссии по охране находки.","Запечатанный свиток. Организатор может отметить место, где нашли важное послание.","Кубок, который ищут обе стороны. Можно использовать как сюжетную находку."],"omen-text":["Звезда упала поблизости. Метка может указать место для разведки или поиска осколка.","Лунное затмение отмечает место необычного явления. Условия события объявляются отдельно.","Под дурной звездой замечено странное явление. Можно отметить необязательную цель.","Чёрное солнце над местностью. Подходит как знак начала сюжетного события.","Три знака появились на камнях. По ним можно отметить место загадки или поиска."]};
+const baseObjectKeys=new Set(Object.values(keyForObject));
+function variantId(id){
+ const m=/^([a-z]+-text):([1-5])$/.exec(id);
+ return m&&Object.hasOwn(objectCardIcons,m[1])?{key:m[1],n:Number(m[2])}:null;
+}
+function isPrimary(id){const v=variantId(id);return Object.hasOwn(keyForObject,id)||!!(v&&baseObjectKeys.has(v.key));}
+function isExtra(id){const v=variantId(id);return !!(v&&!baseObjectKeys.has(v.key));}
+function unpackObjects(raw){
+ if(isPrimary(raw))return [raw,''];
+ if(typeof raw!=='string'||!raw.startsWith('@'))return ['',''];
+ const parts=raw.slice(1).split('|');
+ return parts.length===2?[isPrimary(parts[0])?parts[0]:'',isExtra(parts[1])?parts[1]:'']:['',''];
+}
+function packObjects(main,extra){
+ main=isPrimary(main)?main:'';extra=isExtra(extra)?extra:'';
+ return extra?'@'+main+'|'+extra:main;
+}
+function validObjectValue(val){
+ if(val==='')return true;
+ const [main,extra]=unpackObjects(val);
+ return !!(main||extra)&&packObjects(main,extra)===val;
+}
 const labels={"17":"Крепость","47":"Крепость","16":"Врата Царств","27":"Врата Царств","60":"Врата Царств"}, $=id=>document.getElementById(id);
 const tiles=[...document.querySelectorAll('.tile')], buttons=[...document.querySelectorAll('.style')];const pinnedMapId=p=>Number.isInteger(p?.pinnedMap)&&p.pinnedMap>=0&&p.pinnedMap<maps.length?p.pinnedMap:3;
 let PRIMARY_MAP=pinnedMapId(boot.panel),current=PRIMARY_MAP,last=null,mapPrefs={},archiveMapCard=null;
@@ -200,16 +226,22 @@ function updateTileContent(){
  if(!n)return;
  syncCard();
  $('tile-title').textContent='Гекс '+numberOf(n);
- const label=objectAt(n),type=keyForObject[label];
- $('tile-object').textContent=artMapId()===3&&labels[n]&&label==='Крепость'?'Главная крепость · '+names[n===17?1:2]:
-   type?label+' · '+variantLabel(type):label||'Объект не отмечен';
- $('tile-effect').textContent=objectAt(n)?displayCopy(keyForObject[objectAt(n)]):'Игровой объект не назначен.';
+ const [main,extra]=unpackObjects(objectAt(n)), label=titleForEntry(main);
+ $('tile-object').textContent=artMapId()===3&&labels[n]&&main==='Крепость'?'Главная крепость · '+names[n===17?1:2]:label||'Объект не отмечен';
+ $('tile-effect').textContent=main?copyForEntry(main):'';
  $('tile-effect').hidden=!$('tile-effect').textContent;
+ $('tile-badge-info').hidden=!extra;
+ $('tile-badge-title').textContent=titleForEntry(extra);
+ $('tile-badge-effect').textContent=copyForEntry(extra);
+ $('tile-badge-effect').hidden=!$('tile-badge-effect').textContent;
 }
 function card(n){
  if(!byId.has(n))return;
  last=tiles.find(t=>+t.dataset.n===n);
- selectedHex=n;updateTileContent();
+ selectedHex=n;slotKey='main';
+ const [placed]=unpackObjects(objectAt(n));
+ groupKey=variantId(placed)?.key??keyForObject[placed]??'fort-text';
+ updateTileContent();
  tiles.forEach(x=>x.classList.toggle('selected',+x.dataset.n===n));
  $('jump').value=n;
  if(!$('territory').open){$('territory').showModal();$('territory').scrollTop=0;}
@@ -239,7 +271,7 @@ const vectors=[[35.35,-60.7],[70.7,0],[35.35,60.7],[-35.35,60.7],[-70.7,0],[-35.
 function svgNode(t, attrs){const node=document.createElementNS(NAMESPACE,t);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
 function vertex(t,i){const a=Math.PI*i/3;return [+(t.x+39.6*Math.sin(a)).toFixed(2),+(t.y-39.6*Math.cos(a)).toFixed(2)];}
 let playOwners=new Map(), preview=null, visibleSnapshot=null;
-let layer='owned', edit=false, objectPlacement=false, selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
+let layer='owned', edit=false, objectPlacement=false, slotKey='main', groupKey='fort-text', selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
 const defaults=Object.fromEntries([...upperExample].map(id=>[id,1]).concat([...lowerExample].map(id=>[id,2])));
 let starts={}, results={}, startConfigured=boot.map?.startConfigured===true;
 function safeAssignments(input){
@@ -247,7 +279,7 @@ function safeAssignments(input){
 }
 try{
  const saved=boot.map;
- if(saved&&saved.version===1){starts=safeAssignments(saved.starts);startConfigured ||= Object.keys(starts).length>0;results=safeAssignments(saved.results);objects=Object.fromEntries(Object.entries(saved.objects||{}).filter(([id,val])=>/^([1-9]|[1-5][0-9]|6[0-3])$/.test(id)&&(val===''||Object.hasOwn(objectEffects,val))))}
+ if(saved&&saved.version===1){starts=safeAssignments(saved.starts);startConfigured ||= Object.keys(starts).length>0;results=safeAssignments(saved.results);objects=Object.fromEntries(Object.entries(saved.objects||{}).filter(([id,val])=>/^([1-9]|[1-5][0-9]|6[0-3])$/.test(id)&&validObjectValue(val)))}
 }catch{/* Invalid map state is not applied. */}
 const territoryState=()=>({starts,results,objects,startConfigured});
 let primaryTerritories=territoryState();
@@ -403,9 +435,9 @@ function syncCard(){
  $('undo-result').hidden=current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)?false:!Object.hasOwn(results,selectedHex);
  $('undo-result').textContent='Отменить ручное владение';
  $('tile-ownership-tools').hidden=objectPlacement;
- $('assign-object').value=objectAt(selectedHex);
+ const [main,extra]=unpackObjects(objectAt(selectedHex));
+ setPickerValues(main,extra);
  updateObjectPicker();
- $('move-object-panel').hidden=!objectAt(selectedHex);
  $('move-target').value='';
  $('edit-status').textContent='';
  battleTarget(selectedHex);
@@ -476,12 +508,11 @@ function setOwner(id,side){
 }
 $('save-tile').addEventListener('click',()=>{
  if(!edit||objectPlacement||!selectedHex)return;
- const side=+$('assign-side').value,object=$('assign-object').value;
+ const side=+$('assign-side').value;
  if(side!==0&&!activeSides().includes(side))return;
  const previous=owner(selectedHex);
  apply(()=>{
   if(side!==previous)setOwner(selectedHex,side);
-  if(object!==objectAt(selectedHex))objects[selectedHex]=object;
  });
 });
 $('undo-result').addEventListener('click',()=>{
@@ -499,11 +530,25 @@ const markers={'Крепость':'fort','Руины':'ruins','Врата Цар
 function renderObjects(){
  const marks=$('object-marks');
  marks.replaceChildren();
+ function draw(t,id,x,y,r){
+  const found=variantId(id);
+  const title=found?editorNames[found.key]+' · '+objectCardIcons[found.key][2][found.n-1][0]:id;
+  const g=svgNode('g',{'data-map-object':id,'data-object-hex':t.id});
+  const label=svgNode('title',{});label.textContent=title;
+  g.append(label,svgNode('circle',{cx:x,cy:y,r,fill:'#131a15',stroke:found?objectCardIcons[found.key][0]:'#e9cf9c','stroke-width':1.2}));
+  const size=r===13?22:17;
+  if(found){
+   const [c,,opts]=objectCardIcons[found.key];
+   const symbol=svgNode('svg',{x:x-size/2,y:y-size/2,width:size,height:size,viewBox:'0 0 32 32','aria-hidden':'true'});
+   symbol.append(svgNode('path',{d:opts[found.n-1][1],fill:'none',stroke:c,'stroke-width':2.2,'stroke-linecap':'round','stroke-linejoin':'round'}));
+   g.append(symbol);
+  }else if(markers[id])g.append(svgNode('use',{x:x-size/2,y:y-size/2,width:size,height:size,href:'#'+markers[id]}));
+  marks.append(g);
+ }
  for(const t of grid){
-  const value=objectAt(t.id);
-  if(!markers[value])continue;
-  marks.append(svgNode('circle',{cx:t.x,cy:t.y+3,r:13,fill:'#131a15',stroke:'#e9cf9c','stroke-width':1.2}));
-  marks.append(svgNode('use',{x:t.x-11,y:t.y-8,width:22,height:22,href:'#'+markers[value]}));
+  const [main,extra]=unpackObjects(objectAt(t.id));
+  if(main)draw(t,main,t.x,t.y+3,13);
+  if(extra)draw(t,extra,t.x+(main?22:0),t.y+(main?11:3),main?10:13);
  }
 }
 const snapshot=()=>JSON.stringify([starts,results,objects,startConfigured,current===PRIMARY_MAP?panelData.territoryOverrides??{}:null]);
@@ -566,22 +611,29 @@ document.addEventListener('keydown',e=>{
   apply(()=>{if(copy.side!==owner(hotHex))setOwner(hotHex,copy.side);objects[hotHex]=copy.object});
  }
 });
-$('save-object').onclick=()=>{
- if(!edit||!canEdit||preview||!selectedHex)return;
- const value=$('assign-object').value;
- if(value===objectAt(selectedHex)){$('edit-status').textContent='Объект не изменился.';return;}
- apply(()=>{objects[selectedHex]=value});
-};
+function mayEditObject(){return canEdit&&edit&&!preview&&selectedHex&&!mapBusy()&&!mapSaving&&!missionSaving;}
+function saveObjectLayer(replacement){
+ if(!mayEditObject())return false;
+ const n=selectedHex,parts=unpackObjects(objectAt(n)),i=slotKey==='extra'?1:0;
+ const validate=i===0?isPrimary:isExtra;
+ if(replacement!==''&&!validate(replacement))return false;
+ if(parts[i]===replacement){$('edit-status').textContent='Значок не изменился.';return false;}
+ parts[i]=replacement;
+ return apply(()=>{objects[n]=packObjects(...parts)});
+}
+$('save-object').onclick=()=>saveObjectLayer($(slotKey==='extra'?'assign-badge':'assign-object').value);
+$('remove-object').onclick=()=>saveObjectLayer('');
 $('move-object').onclick=()=>{
- if(!edit||!selectedHex)return;
- const to=byNumber.get(+$('move-target').value)?.id,value=objectAt(selectedHex);
- if(!value||!to||to===selectedHex){
-  $('edit-status').textContent='Введи номер другого гекса от 01 до 56.';return;
- }
- if(objectAt(to)){$('edit-status').textContent='На целевом гексе уже есть объект. Сначала освободи его или выбери другой гекс.';return}
- const source=selectedHex;
- if(apply(()=>{objects[source]='';objects[to]=value})){
-  card(to);$('edit-status').textContent='Сохраняю перенос…';
+ if(!mayEditObject())return;
+ const source=selectedHex,i=slotKey==='extra'?1:0,from=unpackObjects(objectAt(source));
+ const to=byNumber.get(+$('move-target').value)?.id, value=from[i];
+ if(!value||!to||to===source){$('edit-status').textContent='Введи номер другого гекса от 01 до 56.';return;}
+ const dest=unpackObjects(objectAt(to));
+ if(dest[i]){$('edit-status').textContent=i===0?'На целевом гексе уже есть основной объект.':'На целевом гексе уже есть дополнительная метка.';return;}
+ from[i]='';dest[i]=value;
+ if(apply(()=>{objects[source]=packObjects(...from);objects[to]=packObjects(...dest)})){
+  const previous=slotKey;card(to);if(previous==='extra')setPickerLayer('extra');
+  $('edit-status').textContent='Сохраняю перенос…';
  }
 };
 refresh();
@@ -637,7 +689,7 @@ const dateShift=(iso,n)=>{const a=new Date(iso+'T00:00:00Z');a.setUTCDate(a.getU
 const fmt=z=>z?z.split('-').reverse().join('.'):'не назначена';
 function contentSeed(kind){return panelData.versions[kind].draft||liveFor(kind,tourValue)||ruleBaseline()}
 function panelSection(kind,reveal=false){
- if(kind?.startsWith('card:'))return openCardEditor(kind.slice(5));
+ if(kind?.startsWith('card:')){const [,key,n]=kind.split(':');return openCardEditor(key,Number(n)||null,!!n)}
  activePanel=kind;
  const d=$('panel-content');d.hidden=!kind;
  document.querySelectorAll('#organizer [data-panel]').forEach(e=>e.setAttribute('aria-expanded',String(e.dataset.panel===kind)));
@@ -1202,9 +1254,6 @@ $('tour').addEventListener('change',()=>{const chosen=+$('tour').value;if(getRou
 // Редактирование отдельных карточек и список участников
 const cardNodes=[...document.querySelectorAll('[data-card-copy]')];
 const originalCopy=Object.fromEntries(cardNodes.map(x=>[x.dataset.cardCopy,x.textContent.trim()]));
-const keyForObject={'Крепость':'fort-text','Руины':'ruins-text','Врата Царств':'gate-text','Место Силы':'power-text'};
-const editorNames={'matches-text':'Матчи','attack-text':'Атака и оборона','territory-text':'Территории','fort-text':'Крепость','ruins-text':'Руины','gate-text':'Врата Царств','power-text':'Место Силы','event-text':'Событие','relic-text':'Реликвия','omen-text':'Знамение'};
-const objectCardIcons={"fort-text":["#e7c786",1,[["Бастион","M4 27V9h5v5h5V9h5v5h5V9h4v18H4Zm9 0v-7h6v7"],["Двойная башня","M3 27V8h7v4h12V8h7v19H3Zm8 0v-5a5 5 0 0 1 10 0v5M6 17h1m18 0h1"],["Цитадель","M3 27h26V15l-7-5-6 4-6-4-7 5v12Zm10 0v-6a3 3 0 0 1 6 0v6M12 12V6h8v6m-4-6V3l6 1-6 2"],["Крепостные ворота","M4 27V7h5v5h4V7h6v5h4V7h5v20H4Zm6 0v-6a6 6 0 0 1 12 0v6M13 21h6m-6 3h6m-3-7v10"],["Донжон","M8 28h16l-2-12V5h-4v4h-4V5h-4v11L8 28Zm5 0v-6h6v6m-6-13v2m6-2v2"]]],"ruins-text":["#d7ab8b",2,[["Разбитая арка","M3 27h26M6 27V14l4-7 5-2-2 6 3 3m10 13V14l-4-7-4-2v6l-3 3m-4 13v-9l2-3m8 12v-9l-2-3"],["Две колонны","M3 27h26M6 27V8l3 2 3-4v21M20 27V13l4-5 3 3v16m-17-10H7m17 4h3"],["Обвал","M3 27h26M5 26v-6h8m-2 0 2-7h7v13m-4-13V6h9v12m-5 2h7v7m-13-7 3 3-2 4"],["Павший шпиль","M3 27h26m-21 0V15l7-9 5 6-4 3 3 4m3 8v-9l4 4v5m-14-1v-5h4v5"],["Осколки стены","M3 27h26M6 27V10h5v5h4v-3l5 4v3h6v8M6 21h7m-1-6v6m8-3v5m3 4v-4h3"]]],"gate-text":["#9fdce1",1,[["Рунная арка","M5 27V15a11 11 0 0 1 22 0v12H5Zm5 0V15a6 6 0 0 1 12 0v12m-8-10 2-3 2 3-2 4-2-4Z"],["Кольцо перехода","M10 26a11 11 0 1 1 12 0M12 24a8 8 0 1 1 8 0M5 27h22m-11-16 3 5-3 4-3-4 3-5Z"],["Раскол","M5 8v19h22V8l-5-4-4 5m-4-4-4-1-5 4Zm11 2-5 9 5-1-3 9 10-13-6 1 3-7"],["Две стелы","M4 27h5V10L6 5l-2 5v17Zm19 0h5V10l-2-5-3 5v17Zm-11-6 7-10m-7 4 7 6m-7 5h7"],["Зеркальные врата","M5 27h22V16L16 4 5 16v11Zm5 0v-9l6-7 6 7v9m-8-6 2 2 2-2-2-2-2 2Z"]]],"power-text":["#dfc2ff",1,[["Маркер цели","M5 13a11 11 0 0 1 8-8m6 0a11 11 0 0 1 8 8m0 6a11 11 0 0 1-8 8m-6 0a11 11 0 0 1-8-8m11-8 5 5-5 5-5-5 5-5ZM16 3v4m13 9h-4m-9 9v4M3 16h4"],["Рунный круг","M16 4 26 10v12l-10 6-10-6V10l10-6Zm0 6 5 6-5 6-5-6 5-6Zm-10 0 5 3m10 6 5 3m0-12-5 3m-10 6-5 3"],["Монолит","M4 26h24m-22-4h20m-16 0 1-13 5-5 5 5 1 13m-6-12v8m-3-4h6"],["Вихрь","M27 20a12 12 0 1 0-5 6m-5-17a7 7 0 1 1-7 7m9-2-3 5-3-5 3-4 3 4Z"],["Три камня","M3 26h26m-24 0 2-9 3-3 2 12m8 0 2-12 3 3 2 9m-14-12 3-9 3 9-3 5-3-5Z"]]],"event-text":["#f2aa80",1,[["Череп","M7 21a10 10 0 1 1 18 0l-4 2v4H11v-4l-4-2Zm4-6 2 2-2 2-2-2 2-2Zm10 0 2 2-2 2-2-2 2-2Zm-5 4-2 3h4l-2-3Zm-2 5v3m4-3v3"],["Череп на печати","M16 3 28 10v12l-12 7-12-7V10l12-7Zm-5 16a6 6 0 1 1 10 0l-2 1v3h-6v-3l-2-1Zm2-3h1m4 0h1"],["Треснувшая маска","M5 6h22l-2 15-9 7-9-7L5 6Zm5 8 3 2m9-2-3 2m-5 6h4m-1-16-3 6 4 4-3 6"],["Глаз","M3 16s5-8 13-8 13 8 13 8-5 8-13 8-13-8-13-8Zm13-5 3 5-3 5-3-5 3-5Zm0-7V2m0 28v-2"],["Колокол","M6 22h20l-3-4v-7a7 7 0 0 0-14 0v7l-3 4Zm7 3a3 3 0 0 0 6 0m-3-22V1"]]],"relic-text":["#f3d577",3,[["Запечатанный ковчег","M4 13h24v12H4V13Zm0 0 4-7h16l4 7M4 18h24m-14-1h4v6h-4v-6Z"],["Осколок короны","M4 8l6 5 6-8 6 8 6-5-4 16H8L4 8Zm4 12h16m-8-11-3 7 5 1-2 7"],["Реликварий","M6 27h20m-17-1V11l7-6 7 6v15H9Zm7-12 4 4-4 4-4-4 4-4Zm0-9V2"],["Запечатанный свиток","M7 7h17a3 3 0 0 1 0 6h-3v12H7a3 3 0 0 1 0-6h4V7m10 6V7m-6 6h3m-3 4h3m-3 4h3"],["Кубок","M10 5h12v10a6 6 0 0 1-12 0V5Zm0 3H5v4a5 5 0 0 0 5 5m12-9h5v4a5 5 0 0 1-5 5m-6 4v6m-6 0h12"]]],"omen-text":["#a6caae",1,[["Падающая звезда","M20 14l2 5 5 1-4 3 1 5-4-3-5 3 1-5-4-3 5-1 3-5ZM5 4l9 9M12 3l6 6M3 11l6 6"],["Лунное затмение","M26 9a11 11 0 1 0 0 14 9 9 0 0 1 0-14Zm-6 7h4m-2-2v4m5-12h3m-1-2v4"],["Дурная звезда","M16 3v26M3 16h26M7 7l18 18M25 7 7 25m9-15 6 6-6 6-6-6 6-6Z"],["Чёрное солнце","M16 8a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm0-5v2m0 22v2M3 16h2m22 0h2M7 7l2 2m14 14 2 2M7 25l2-2M23 9l2-2"],["Три знака","M16 3 28 25H4L16 3Zm0 7 3 4-3 4-3-4 3-4Zm-5 10v2m10-2v2"]]]};
 const objectButtons=[...document.querySelectorAll('[data-object-card]')];
 const iconOverride=key=>'icon:'+key;
 function cardSource(){return visibleSnapshot?(visibleSnapshot.cardCopy??{}):(panelData.cardCopy??{});}
@@ -1235,6 +1284,21 @@ function displayCopy(key){
  const source=cardSource();
  return typeof source[key]==='string'?source[key]:(originalCopy[key]??'');
 }
+function variantCopyId(key,n){return 'object-copy:'+key+':'+n;}
+function titleForEntry(id){
+ const v=variantId(id);
+ if(v)return editorNames[v.key]+' · '+variantLabel(v.key,v.n);
+ const legacy=keyForObject[id];
+ return legacy?id+' · '+variantLabel(legacy):'';
+}
+function copyForEntry(id){
+ const v=variantId(id);
+ if(v){
+  const stored=cardSource()[variantCopyId(v.key,v.n)];
+  return typeof stored==='string'?stored:variantDefaults[v.key][v.n-1];
+ }
+ return keyForObject[id]?displayCopy(keyForObject[id]):'';
+}
 function renderCardCopies(){
  for(const p of cardNodes){p.textContent=displayCopy(p.dataset.cardCopy);p.hidden=!p.textContent;}
  for(const item of objectButtons){
@@ -1253,64 +1317,110 @@ function renderCardCopies(){
   }
   const placeholder=document.querySelector('[data-no-object-copy="'+k+'"]');
   placeholder.hidden=!!displayCopy(k);
+  for(const entry of document.querySelectorAll('[data-entry-copy^="'+k+':"]')){
+   const copy=copyForEntry(entry.dataset.entryCopy);
+   entry.textContent=copy||'Описание не задано.';
+  }
  }
 }
 function variantLabel(key,pick=iconVariant(key)){
  return '№ '+pick+' · '+objectCardIcons[key][2][pick-1][0];
 }
 function organizerObjectGuide(){
- return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Здесь можно выбрать один из пяти рисунков каждого типа и поменять текст. Чтобы поставить объект, используй кнопку «Расставить объекты» над картой.</p>'+
+ return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить только его описание.</p>'+
   Object.keys(objectCardIcons).map((key,i)=>{
-   const [,,opts]=objectCardIcons[key],current=iconVariant(key);
-   const itemButtons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" data-current="'+(n+1===current)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title+(n+1===current?' · текущий':'') )+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span></button>').join('');
-   return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+escHTML(variantLabel(key))+(i>=4?' · пока только справочник':'')+'</p></div><button class="btn" type="button" data-object-edit="'+key+'">Изменить</button></div><div class="object-guide-options">'+itemButtons+'</div></div>';
+   const [,,opts]=objectCardIcons[key];
+   const buttons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title)+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span></button>').join('');
+   return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+(i>=4?'Дополнительные метки':'Постоянные объекты')+'</p></div></div><div class="object-guide-options">'+buttons+'</div></div>';
   }).join('');
 }
-function updateObjectPicker(){
- const box=$('hex-object-picker'),select=$('assign-object'),choice=$('hex-object-choice');
- if(!edit||!canEdit||preview){box.hidden=true;select.hidden=false;choice.hidden=true;return}
- select.hidden=true;box.hidden=false;choice.hidden=false;
- const selected=select.value,type=keyForObject[selected];
- choice.textContent=type?'Выбрано: '+selected+', '+variantLabel(type)+'.':'Выбрано: без объекта.';
- if(!box.children.length){
-  for(const opt of select.options){
-   const b=document.createElement('button');b.type='button';b.className='btn hex-object-option';b.dataset.objectValue=opt.value;
-   b.onclick=()=>{select.value=b.dataset.objectValue;updateObjectPicker()};
-   box.append(b);
+function groupsFor(slot){return Object.keys(objectCardIcons).filter(key=>baseObjectKeys.has(key)===(slot==='main'));}
+function setPickerValues(main,extra){
+ for(const [id,value,slot] of [['assign-object',main,'main'],['assign-badge',extra,'extra']]){
+  const select=$(id);
+  if(select.children.length===1){
+   for(const key of groupsFor(slot)){
+    if(slot==='main'){
+     const legacy=editorNames[key];
+     select.add(new Option(legacy,legacy));
+    }
+    for(let i=1;i<=5;i++)select.add(new Option(editorNames[key]+' '+variantLabel(key,i),key+':'+i));
+   }
   }
- }
- for(const b of box.children){
-  const value=b.dataset.objectValue,key=keyForObject[value];
-  const inner=key?objectIcon(key,iconVariant(key))+'<span>'+value+'<small>'+escHTML(variantLabel(key))+'</small></span>':'<span>Без объекта</span>';
-  if(inner!==b.dataset.lastUi){b.dataset.lastUi=inner;b.innerHTML=inner}
-  b.setAttribute('aria-pressed',String(value===selected));
+  select.value=value;
  }
 }
-$('assign-object').addEventListener('change',updateObjectPicker);
+function setPickerLayer(slot){
+ slotKey=slot;const selected=$(slot==='extra'?'assign-badge':'assign-object').value;
+ groupKey=variantId(selected)?.key??keyForObject[selected]??groupsFor(slot)[0];updateObjectPicker();
+}
+function updateObjectPicker(){
+ const box=$('hex-object-picker'),choice=$('hex-object-choice'),controls=$('object-layer-controls'), group=$('object-placement-group');
+ const on=!!(edit&&canEdit&&!preview&&selectedHex);
+ [box,choice,controls].forEach(el=>el.hidden=!on);
+ if(!on)return;
+ const extra=slotKey==='extra', select=$(extra?'assign-badge':'assign-object'), selected=select.value;
+ const groups=groupsFor(slotKey);
+ if(!groups.includes(groupKey))groupKey=groups[0];
+ if(group.dataset.layer!==slotKey){
+  group.replaceChildren(...groups.map(k=>new Option(editorNames[k],k)));group.dataset.layer=slotKey;
+ }
+ group.value=groupKey;
+ $('object-layer-main').setAttribute('aria-pressed',String(!extra));$('object-layer-extra').setAttribute('aria-pressed',String(extra));
+ const ids=objectCardIcons[groupKey][2].map((x,i)=>groupKey+':'+(i+1));
+ if(keyForObject[selected]===groupKey)ids.unshift(selected);
+ const stamp=JSON.stringify(ids);
+ if(box.dataset.items!==stamp){
+  box.replaceChildren(...ids.map(id=>{
+   const v=variantId(id),b=document.createElement('button');b.type='button';b.className='btn hex-object-option';b.dataset.objectValue=id;
+   const n=v?.n??iconVariant(groupKey);
+   b.innerHTML=objectIcon(groupKey,n)+'<span>'+escHTML(objectCardIcons[groupKey][2][n-1][0])+'<small>'+escHTML((v?'№ '+n:'Сохранённая раньше отметка'))+'</small></span>';
+   b.onclick=()=>{select.value=id;updateObjectPicker()};
+   return b;
+  }));
+  box.dataset.items=stamp;
+ }
+ for(const b of box.children)b.setAttribute('aria-pressed',String(b.dataset.objectValue===selected));
+ const placed=unpackObjects(objectAt(selectedHex))[extra?1:0];
+ $('object-slot-placed').textContent=placed?'На гексе: '+titleForEntry(placed)+'.':extra?'На гексе нет дополнительной метки.':'На гексе нет основного объекта.';
+ choice.textContent=selected&&selected!==placed?'Для сохранения: '+titleForEntry(selected)+'.':'';
+ choice.hidden=!choice.textContent;
+ $('save-object').textContent=extra?'Сохранить метку':'Сохранить объект';
+ $('save-object').disabled=selected===placed||!selected;
+ $('remove-object').textContent=extra?'Убрать метку':'Убрать объект';
+ $('remove-object').hidden=!placed;
+ $('move-object-panel').hidden=!placed;
+ $('move-object').textContent=extra?'Перенести метку':'Перенести объект';
+}
+$('object-layer-main').onclick=()=>setPickerLayer('main');
+$('object-layer-extra').onclick=()=>setPickerLayer('extra');
+$('object-placement-group').onchange=e=>{groupKey=e.target.value;updateObjectPicker()};
 function openCardEditor(key,preset=null,fromGuide=false){
  if(!canEdit||!organizerMode||preview||!Object.hasOwn(originalCopy,key))return;
- activePanel='card:'+key;
+ activePanel='card:'+key+(preset?':'+preset:'');
  document.querySelectorAll('#organizer [data-panel]').forEach(x=>x.setAttribute('aria-expanded','false'));
  const content=$('panel-content');content.hidden=false;
- const config=objectCardIcons[key], current=displayCopy(key);
- const variants=config?'<fieldset class="object-icon-choices"><legend>Вариант значка</legend><div class="object-variants">'+config[2].map(([label],i)=>'<label class="object-variant"><input type="radio" name="object-icon" value="'+(i+1)+'" '+((preset??iconVariant(key))===i+1?'checked':'')+'>'+objectIcon(key,i+1)+'<span>'+escHTML(label)+'</span></label>').join('')+'</div></fieldset>':'';
- content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+editorNames[key]+'</h3><p class="note">Здесь меняется карточка, а не владение гексом или результаты боёв.</p><form id="card-edit-form">'+variants+'<label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
+ const config=objectCardIcons[key], variant=config&&[1,2,3,4,5].includes(preset)?preset:null;
+ const storage=variant?variantCopyId(key,variant):key;
+ const readText=()=>variant?copyForEntry(key+':'+variant):displayCopy(key);
+ const current=readText();
+ const heading=editorNames[key]+(variant?' · '+variantLabel(key,variant):'');
+ content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+escHTML(heading)+'</h3><p class="note">Изменится только это описание. Расстановка и другие значки не изменятся.</p><form id="card-edit-form">'+'<label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
  $('panel-back').onclick=()=>panelSection(fromGuide?'object-guide':null,fromGuide);
  const form=$('card-edit-form'),clear=$('card-clear'),field=$('card-new');
  const status=$('panel-msg');
  let confirming=false;
  function resetConfirmation(){confirming=false;clear.textContent='Удалить описание';}
  form.oninput=resetConfirmation;
- const set=(v,pick)=>{
+ const set=v=>{
    if(!canEdit||!organizerMode||preview||$('organizer').hidden)return false;
-   if(v===displayCopy(key)&&(!pick||pick===iconVariant(key))){
+   if(v===readText()){
     status.textContent='Нет изменений.';resetConfirmation();return true;
    }
    const y=window.scrollY,x=window.scrollX, panelTop=$('organizer').scrollTop;
-   const before=panelData.cardCopy, textChanged=v!==displayCopy(key);
+   const before=panelData.cardCopy, textChanged=v!==readText();
    const changes={...before};
-   if(textChanged)changes[key]=v;
-   if(pick&&pick!==iconVariant(key))changes[iconOverride(key)]=String(pick);
+   if(textChanged)changes[storage]=v;
    panelData.cardCopy=changes;
    if(!storePanel()){
     if(before===undefined)delete panelData.cardCopy;else panelData.cardCopy=before;
@@ -1326,11 +1436,11 @@ function openCardEditor(key,preset=null,fromGuide=false){
    clear.disabled=!v;
    return true;
  };
- form.onsubmit=e=>{e.preventDefault();const choice=Number(form.querySelector('[name="object-icon"]:checked')?.value);set(field.value.trim(),config&&[1,2,3,4,5].includes(choice)?choice:null);};
+ form.onsubmit=e=>{e.preventDefault();set(field.value.trim());};
  clear.disabled=!current;
  clear.onclick=()=>{
   if(!confirming){confirming=true;clear.textContent='Подтвердить удаление';status.textContent='Будет удалён только текст. Значок останется.';return}
-  if(set('',null))field.value='';
+  if(set(''))field.value='';
  };
  revealEditor(form,field);
 }
