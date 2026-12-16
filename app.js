@@ -602,23 +602,30 @@ function renderObjects(){
   }else if(markers[id])g.append(svgNode('use',{x:x-size/2,y:y-size/2,width:size,height:size,href:'#'+markers[id]}));
   marks.append(g);
  }
+ // Use a lower arc so the hex number stays clear at the top.
  grid.forEach((t,index)=>{
   const [main,...extras]=unpackObjects(ids[index]),n=extras.length;
-  if(main)draw(t,main,t.x,t.y+(n>=2?-1:3),13);
-  if(n===1)draw(t,extras[0],t.x+(main?22:0),t.y+(main?11:3),main?10:13);
-  if(n===2){
-   extras.forEach((id,i)=>draw(t,id,t.x+(i?13:-13),t.y+(main?20:5),9));
-  }
-  if(n>=3){
-   extras.slice(0,2).forEach((id,i)=>draw(t,id,t.x-20+i*20,t.y+(main?20:5),n===3?8:9));
-   if(n===3){draw(t,extras[2],t.x+20,t.y+(main?20:5),8);}
-   else{
-    const x=t.x+21,y=t.y+(main?20:5);
-    marks.append(svgNode('circle',{cx:x,cy:y,r:9,fill:'#131a15',stroke:'#e9cf9c','stroke-width':1.2}));
-    const count=svgNode('text',{x,y:y+3.1,fill:'#f7e6bc','font-size':9,'text-anchor':'middle','pointer-events':'none','data-extra-count':n-2});
-    count.textContent='+'+(n-2);marks.append(count);
+  if(main)draw(t,main,t.x,t.y+1,n>=2?12:13);
+  if(!n)return;
+  if(!main&&n===1){draw(t,extras[0],t.x,t.y+5,13);return;}
+  if(main&&n===1){draw(t,extras[0],t.x+21,t.y+10,9);return;}
+  const options=main?
+   {2:[[-23,3],[23,3]],3:[[-23,3],[0,25],[23,3]],4:[[-23,0],[-13,21],[13,21],[23,0]],
+    5:[[-23,-1],[-19,17],[0,25],[19,17],[23,-1]]}:
+   {2:[[-13,5],[13,5]],3:[[-16,2],[0,19],[16,2]],4:[[-13,-1],[13,-1],[-13,20],[13,20]],
+    5:[[-23,-1],[-19,17],[0,25],[19,17],[23,-1]]};
+  const slots=options[Math.min(n,5)];
+  slots.forEach(([dx,dy],i)=>{
+   const x=t.x+dx,y=t.y+dy;
+   if(n>5&&i===2){
+    marks.append(svgNode('circle',{cx:x,cy:y,r:8.5,fill:'#131a15',stroke:'#e9cf9c','stroke-width':1.2}));
+    const count=svgNode('text',{x,y:y+3.1,fill:'#f7e6bc','font-size':9,'text-anchor':'middle','pointer-events':'none','data-extra-count':n-4});
+    count.textContent='+'+(n-4);marks.append(count);
+   }else{
+    const id=extras[n>5&&i>2?i-1:i];
+    draw(t,id,x,y,n<4&&!main?10:8);
    }
-  }
+  });
  });
 }
 const snapshot=()=>JSON.stringify([starts,results,objects,startConfigured,current===PRIMARY_MAP?panelData.territoryOverrides??{}:null]);
@@ -966,6 +973,13 @@ function renderPublic(){
  refresh();displayMapCard(current);
  const tour=$('tour');tourValue=Math.min(tourValue,panelData.rounds.length);tour.innerHTML=canEdit&&!preview?tourOptions(tourValue):tourOptions(tourValue).replace(/<option value="(\d+)"[^>]*>[^<]*<\/option>/g,(option,id)=>publicTours().has(+id)?option:'');
  const r=visibleSnapshot?.round??getRound(tourValue);
+ const liveRound=panelData.rounds.find(t=>!t.closed),status=$('map-view-status'),explain=$('map-view-detail'),back=$('map-current-view');
+ status.textContent=visibleSnapshot?'Архив · тур '+visibleSnapshot.round.id:'Текущая карта';
+ status.hidden=false;
+ status.dataset.archive=String(!!visibleSnapshot);
+ explain.hidden=!visibleSnapshot;
+ explain.textContent=visibleSnapshot?'Это сохранённый снимок. Новые отметки видны на текущей карте.':'';
+ back.hidden=!visibleSnapshot||!liveRound;
  const dates=r?.start&&r?.end?'с '+fmt(r.start)+' по '+fmt(r.end):
    r?.start?'с '+fmt(r.start)+', дата окончания не назначена':r?.end?'до '+fmt(r.end)+', дата начала не назначена':'даты пока не назначены';
  $('match-dates').textContent='Тур '+tourValue+': '+dates+(r?.closed?' · в архиве':'');
@@ -973,6 +987,14 @@ function renderPublic(){
  renderMissionCatalog();
  renderJournal();renderArchive();renderCardCopies();renderRosters();
 }
+$('map-current-view').onclick=()=>{
+ const active=panelData.rounds.find(t=>!t.closed);
+ if(!active)return;
+ if(preview)endPreview(false);
+ tourValue=roundId=active.id;
+ renderPublic();
+ safePanelFocus($('jump'));
+};
 function ruleBaseline(){return JSON.parse($('rule-baseline').textContent)}
 function renderFullRules(){
  const rule=liveFor('rules',tourValue)??visibleSnapshot?.rules??ruleBaseline();
