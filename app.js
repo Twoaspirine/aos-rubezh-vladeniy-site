@@ -1,3 +1,6 @@
+const mobileView=window.screen.width<=760||matchMedia('(max-width:760px)').matches||/Android|iPhone|iPod/i.test(navigator.userAgent)||navigator.connection?.saveData===true;
+const CURRENT_ASH_MAP_ART=mobileView?'./assets/map-ash-mobile-20261216.webp':'./assets/map-ash-mixed-20261216.webp';
+document.getElementById('artwork')?.setAttribute('href',CURRENT_ASH_MAP_ART);
 
 const backendOrigin='https://spaehmsskjdjrrftnpjq.supabase.co';
 const backend=backendOrigin+'/functions/v1/campaign';
@@ -29,7 +32,7 @@ try{
 let revision=boot.revision;
 const canEdit=Boolean(boot.account);
 let objectVisibility=boot.panel?.objectVisibility??{},liveIconCopy=boot.panel?.cardCopy??{};
-let visibilitySupported=boot.objectVisibilityVersion===1;
+let visibilitySupported=boot.objectVisibilityVersion>=1, multipleBadgesSupported=boot.objectVisibilityVersion>=2;
 
 const absent=Symbol('missing value');
 function sameValue(a,b){
@@ -194,26 +197,27 @@ function variantId(id){
 function isPrimary(id){const v=variantId(id);return Object.hasOwn(keyForObject,id)||!!(v&&baseObjectKeys.has(v.key));}
 function isExtra(id){const v=variantId(id);return !!(v&&!baseObjectKeys.has(v.key));}
 function unpackObjects(raw){
- if(isPrimary(raw))return [raw,''];
- if(typeof raw!=='string'||!raw.startsWith('@'))return ['',''];
+ if(isPrimary(raw))return [raw];
+ if(typeof raw!=='string'||!raw.startsWith('@'))return [''];
  const parts=raw.slice(1).split('|');
- return parts.length===2?[isPrimary(parts[0])?parts[0]:'',isExtra(parts[1])?parts[1]:'']:['',''];
+ return parts.length===2?[isPrimary(parts[0])?parts[0]:'',...new Set(parts[1].split(',').filter(isExtra))]:[''];
 }
-function packObjects(main,extra){
- main=isPrimary(main)?main:'';extra=isExtra(extra)?extra:'';
- return extra?'@'+main+'|'+extra:main;
+function packObjects(main,...extra){
+ main=isPrimary(main)?main:'';
+ const list=[...new Set(extra.filter(isExtra))];
+ return list.length?'@'+main+'|'+list.join(','):main;
 }
 function validObjectValue(val){
  if(val==='')return true;
- const [main,extra]=unpackObjects(val);
- return !!(main||extra)&&packObjects(main,extra)===val;
+ const decoded=unpackObjects(val);
+ return !!decoded.some(Boolean)&&packObjects(...decoded)===val;
 }
 const labels={"17":"Крепость","47":"Крепость","16":"Врата Царств","27":"Врата Царств","60":"Врата Царств"}, $=id=>document.getElementById(id);
 const tiles=[...document.querySelectorAll('.tile')], buttons=[...document.querySelectorAll('.style')];const pinnedMapId=p=>Number.isInteger(p?.pinnedMap)&&p.pinnedMap>=0&&p.pinnedMap<maps.length?p.pinnedMap:3;
 let PRIMARY_MAP=pinnedMapId(boot.panel),current=PRIMARY_MAP,last=null,mapPrefs={},archiveMapCard=null;
 const grid=MAP_GEOMETRY, byId=new Map(grid.map(t=>[t.id,t])), byNumber=new Map(grid.map(t=>[t.n,t]));
+const tileNodes=new Map(tiles.map(el=>[+el.dataset.n,el]));
 const numberOf=id=>String(byId.get(Number(id))?.n??"—").padStart(2,"0");
-const CURRENT_ASH_MAP_ART='./assets/map-ash-mixed-20261216.webp';
 function mapArtworkSrc(index,archived=false){return index===3&&!archived?CURRENT_ASH_MAP_ART:maps[index].src;}
 function setMapArtwork(index){
  const src=mapArtworkSrc(index,!!visibleSnapshot&&visibleSnapshot.ashArt!=='mixed-v1'),art=$('artwork');
@@ -228,7 +232,7 @@ function updateTileContent(){
  if(!n)return;
  syncCard();
  $('tile-title').textContent='Гекс '+numberOf(n);
- const [main,extra]=unpackObjects(objectAt(n)), label=titleForEntry(main);
+ const [main,...badges]=unpackObjects(objectAt(n)), [extra,...others]=badges, label=titleForEntry(main);
  $('tile-object').textContent=artMapId()===3&&labels[n]&&main==='Крепость'?'Главная крепость · '+names[n===17?1:2]:label||'Объект не отмечен';
  $('tile-effect').textContent=main?copyForEntry(main):'';
  $('tile-effect').hidden=!$('tile-effect').textContent;
@@ -236,11 +240,20 @@ function updateTileContent(){
  $('tile-badge-title').textContent=titleForEntry(extra);
  $('tile-badge-effect').textContent=copyForEntry(extra);
  $('tile-badge-effect').hidden=!$('tile-badge-effect').textContent;
+ const more=$('tile-more-badges'),signature=JSON.stringify(others.map(id=>[id,copyForEntry(id)]));
+ if(more.dataset.entries!==signature){
+  more.dataset.entries=signature;
+  more.replaceChildren(...others.map(id=>{
+   const d=document.createElement('details'), summary=document.createElement('summary'),p=document.createElement('p');
+   summary.textContent=titleForEntry(id);p.textContent=copyForEntry(id)||'Описание не открыто.';
+   d.append(summary,p);return d;
+  }));
+ }
 }
 function card(n){
  if(!byId.has(n))return;
  last=tiles.find(t=>+t.dataset.n===n);
- selectedHex=n;slotKey='main';
+ selectedHex=n;slotKey='main';actionBadge='';
  const [placed]=unpackObjects(objectAt(n));
  groupKey=variantId(placed)?.key??keyForObject[placed]??'fort-text';
  updateTileContent();
@@ -270,10 +283,15 @@ const sectionLayer=$('border-layer'), NAMESPACE='http://www.w3.org/2000/svg';
 const lowerExample=new Set([45,46,47,48,49,53,59]);
 const upperExample=new Set([...lowerExample].map(i=>64-i));
 const vectors=[[35.35,-60.7],[70.7,0],[35.35,60.7],[-35.35,60.7],[-70.7,0],[-35.35,-60.7]];
+const hexGeometry=new Map(grid.map(t=>[t.id,{
+ points:Array.from({length:6},(_,i)=>vertex(t,i).join(',')).join(' '),
+ neighbors:vectors.map(([dx,dy])=>grid.find(x=>Math.abs(x.x-t.x-dx)<2&&Math.abs(x.y-t.y-dy)<2)?.id)
+}]));
+let zoneStamp=null,marksStamp=null;
 function svgNode(t, attrs){const node=document.createElementNS(NAMESPACE,t);Object.entries(attrs).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
 function vertex(t,i){const a=Math.PI*i/3;return [+(t.x+39.6*Math.sin(a)).toFixed(2),+(t.y-39.6*Math.cos(a)).toFixed(2)];}
 let playOwners=new Map(), preview=null, visibleSnapshot=null;
-let layer='owned', edit=false, objectPlacement=false, slotKey='main', groupKey='fort-text', selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
+let layer='owned', edit=false, objectPlacement=false, slotKey='main', groupKey='fort-text', actionBadge='', selectedHex=0, brush='off',hotHex=0,copy=null,objects={}, undoStack=[],redoStack=[];
 const defaults=Object.fromEntries([...upperExample].map(id=>[id,1]).concat([...lowerExample].map(id=>[id,2])));
 let starts={}, results={}, startConfigured=boot.map?.startConfigured===true;
 function safeAssignments(input){
@@ -437,8 +455,9 @@ function syncCard(){
  $('undo-result').hidden=current===PRIMARY_MAP&&Object.hasOwn(manual??{},selectedHex)?false:!Object.hasOwn(results,selectedHex);
  $('undo-result').textContent='Отменить ручное владение';
  $('tile-ownership-tools').hidden=objectPlacement;
- const [main,extra]=unpackObjects(objectAt(selectedHex));
- setPickerValues(main,extra);
+ const [main,...badges]=unpackObjects(objectAt(selectedHex));
+ if(!badges.includes(actionBadge))actionBadge=badges[0]??'';
+ setPickerValues(main,actionBadge);
  updateObjectPicker();
  $('move-target').value='';
  $('edit-status').textContent='';
@@ -454,25 +473,30 @@ function refresh(){
  if(edit)buttons.forEach((b,i)=>{const img=b.querySelector('img');if(!mapRecord(i).removed&&!img.hasAttribute('src'))img.src=mapArtworkSrc(i);});
  if((!edit&&current!==PRIMARY_MAP)||mapRecord(current)?.removed)show(PRIMARY_MAP);
  setMapArtwork(artMapId());
- sectionLayer.replaceChildren();
  syncSideLayout();
  const zones=new Map(grid.map(t=>[t.id,side(t)]));
- const fills=svgNode('g',{}),outlines=svgNode('g',{});
- sectionLayer.append(fills,outlines);
+ const stamp=[...zones.values()].join(',');
  for(const t of grid){
-  const s=zones.get(t.id),tile=tiles.find(node=>+node.dataset.n===t.id);
-  if(tile)tile.setAttribute('aria-label','Гекс '+numberOf(t.id)+', '+names[s]);
-  if(!s)continue;
-  const points=Array.from({length:6},(_,i)=>vertex(t,i).join(',')).join(' ');
-  fills.append(svgNode('polygon',{points,fill:palette[s],class:'territory-fill','data-zone':s,'data-hex':t.id,stroke:edge[s],'stroke-opacity':'.72','stroke-width':'.9'}));
-  vectors.forEach(([dx,dy],i)=>{
-    const g=grid.find(x=>Math.abs(x.x-t.x-dx)<2&&Math.abs(x.y-t.y-dy)<2);
-    if(g&&zones.get(g.id)===s)return;
+  const tile=tileNodes.get(t.id),label='Гекс '+numberOf(t.id)+', '+names[zones.get(t.id)];
+  if(tile&&tile.getAttribute('aria-label')!==label)tile.setAttribute('aria-label',label);
+ }
+ if(zoneStamp!==stamp){
+  zoneStamp=stamp;
+  const fills=svgNode('g',{}),outlines=svgNode('g',{});
+  for(const t of grid){
+   const s=zones.get(t.id);
+   if(!s)continue;
+   const {points,neighbors}=hexGeometry.get(t.id);
+   fills.append(svgNode('polygon',{points,fill:palette[s],class:'territory-fill','data-zone':s,'data-hex':t.id,stroke:edge[s],'stroke-opacity':'.72','stroke-width':'.9'}));
+   neighbors.forEach((neighbor,i)=>{
+    if(zones.get(neighbor)===s)return;
     const [x1,y1]=vertex(t,i),[x2,y2]=vertex(t,(i+1)%6);
     const line={x1,y1,x2,y2,'stroke-linecap':'round','data-zone':s};
     outlines.append(svgNode('line',{...line,stroke:'#111922','stroke-width':4.8}));
     outlines.append(svgNode('line',{...line,stroke:edge[s],class:'territory-edge'}));
-  });
+   });
+  }
+  sectionLayer.replaceChildren(fills,outlines);
  }
  const counts=Array(9).fill(0);for(const t of grid){const id=side(t);if(supportedSide(id))counts[id]++}
  const neutral=$('count-n').parentElement,key=neutral.parentElement;
@@ -502,6 +526,14 @@ function refresh(){
  $('border-note').textContent=placement?'Расстановка объектов не меняет сторону гекса.':edit?(layer==='start'?'Выбери гекс и назначь стартовую сторону. Изменения сохраняются в общем журнале.':'Выбери гекс, чтобы изменить владельца или объект. Результат боя в журнале сохранится.'):(showExample()?'Синий — сторона А, оранжевый — сторона Б. Реальная стартовая разметка ещё не задана.':layer==='start'?'Показана сохранённая стартовая разметка.':counts.slice(1).every(n=>n===0)?'Владений на этот тур пока нет.':'Показаны владения на выбранный тур.');
  if(selectedHex)updateTileContent();
 }
+$('map-scale-toggle').onclick=()=>{
+ const box=$('mapbox'),btn=$('map-scale-toggle'),on=box.classList.toggle('zoom');
+ btn.setAttribute('aria-pressed',String(on));
+ btn.textContent=on?'Показать карту целиком':'Увеличить карту';
+ $('map-scale-help').hidden=!on;
+ if(on)box.scrollLeft=Math.max(0,(box.scrollWidth-box.clientWidth)/2);
+ else {box.scrollLeft=0;box.scrollTop=0;}
+};
 $('edit-toggle').addEventListener('click',()=>{if(!canEdit||preview||mapBusy())return;edit=objectPlacement?true:!edit;objectPlacement=false;brush='off';refresh()});
 function setOwner(id,side){
  if(current!==PRIMARY_MAP){results[id]=side;return;}
@@ -530,8 +562,8 @@ $('undo-result').addEventListener('click',()=>{
 function objectAt(n){
  const values=visibleSnapshot?.objects??objects, raw=Object.hasOwn(values,n)?values[n]:(artMapId()===3?labels[n]||'':'');
  if(canEdit&&!preview)return raw;
- const [main,extra]=unpackObjects(raw);
- return packObjects(entryMode(main)==='hidden'?'':main,entryMode(extra)==='hidden'?'':extra);
+ const [main,...extras]=unpackObjects(raw);
+ return packObjects(entryMode(main)==='hidden'?'':main,...extras.filter(entry=>entryMode(entry)!=='hidden'));
 }
 function entryMode(id){
  if(!id)return 'public';
@@ -550,7 +582,10 @@ function visibilityLabel(mode){return mode==='hidden'?'Скрыт от игро�
 function hasVisibleDescription(id){return !guestMode()||entryMode(id)==='public';}
 const markers={'Крепость':'fort','Руины':'ruins','Врата Царств':'gate','Место Силы':'power'};
 function renderObjects(){
- const marks=$('object-marks');
+ const marks=$('object-marks'), ids=grid.map(t=>objectAt(t.id));
+ const stamp=JSON.stringify(ids);
+ if(marksStamp===stamp)return;
+ marksStamp=stamp;
  marks.replaceChildren();
  function draw(t,id,x,y,r){
   const found=variantId(id);
@@ -567,11 +602,24 @@ function renderObjects(){
   }else if(markers[id])g.append(svgNode('use',{x:x-size/2,y:y-size/2,width:size,height:size,href:'#'+markers[id]}));
   marks.append(g);
  }
- for(const t of grid){
-  const [main,extra]=unpackObjects(objectAt(t.id));
-  if(main)draw(t,main,t.x,t.y+3,13);
-  if(extra)draw(t,extra,t.x+(main?22:0),t.y+(main?11:3),main?10:13);
- }
+ grid.forEach((t,index)=>{
+  const [main,...extras]=unpackObjects(ids[index]),n=extras.length;
+  if(main)draw(t,main,t.x,t.y+(n>=2?-1:3),13);
+  if(n===1)draw(t,extras[0],t.x+(main?22:0),t.y+(main?11:3),main?10:13);
+  if(n===2){
+   extras.forEach((id,i)=>draw(t,id,t.x+(i?13:-13),t.y+(main?20:5),9));
+  }
+  if(n>=3){
+   extras.slice(0,2).forEach((id,i)=>draw(t,id,t.x-20+i*20,t.y+(main?20:5),n===3?8:9));
+   if(n===3){draw(t,extras[2],t.x+20,t.y+(main?20:5),8);}
+   else{
+    const x=t.x+21,y=t.y+(main?20:5);
+    marks.append(svgNode('circle',{cx:x,cy:y,r:9,fill:'#131a15',stroke:'#e9cf9c','stroke-width':1.2}));
+    const count=svgNode('text',{x,y:y+3.1,fill:'#f7e6bc','font-size':9,'text-anchor':'middle','pointer-events':'none','data-extra-count':n-2});
+    count.textContent='+'+(n-2);marks.append(count);
+   }
+  }
+ });
 }
 const snapshot=()=>JSON.stringify([starts,results,objects,startConfigured,current===PRIMARY_MAP?panelData.territoryOverrides??{}:null]);
 function restoreMapSnapshot(value){
@@ -636,25 +684,36 @@ document.addEventListener('keydown',e=>{
 function mayEditObject(){return canEdit&&edit&&!preview&&selectedHex&&!mapBusy()&&!mapSaving&&!missionSaving;}
 function saveObjectLayer(replacement){
  if(!mayEditObject())return false;
- const n=selectedHex,parts=unpackObjects(objectAt(n)),i=slotKey==='extra'?1:0;
- const validate=i===0?isPrimary:isExtra;
- if(replacement!==''&&!validate(replacement))return false;
- if(parts[i]===replacement){$('edit-status').textContent='Значок не изменился.';return false;}
- parts[i]=replacement;
- return apply(()=>{objects[n]=packObjects(...parts)});
+ const n=selectedHex,[main,...badges]=unpackObjects(objectAt(n));
+ if(slotKey==='extra'){
+  if(replacement!==''&&!isExtra(replacement))return false;
+  if(replacement&&badges.includes(replacement)){$('edit-status').textContent='Эта метка уже на гексе.';return false;}
+  if(!replacement&&!badges.includes(actionBadge))return false;
+  if(replacement&&!multipleBadgesSupported&&badges.length){$('edit-status').textContent='Сервер пока поддерживает только одну метку.';return false;}
+  const next=replacement?[...badges,replacement]:badges.filter(id=>id!==actionBadge);
+  if(replacement)actionBadge=replacement;
+  return apply(()=>{objects[n]=packObjects(main,...next)});
+ }
+ if(replacement!==''&&!isPrimary(replacement))return false;
+ if(main===replacement){$('edit-status').textContent='Значок не изменился.';return false;}
+ return apply(()=>{objects[n]=packObjects(replacement,...badges)});
 }
 $('save-object').onclick=()=>saveObjectLayer($(slotKey==='extra'?'assign-badge':'assign-object').value);
 $('remove-object').onclick=()=>saveObjectLayer('');
 $('move-object').onclick=()=>{
  if(!mayEditObject())return;
- const source=selectedHex,i=slotKey==='extra'?1:0,from=unpackObjects(objectAt(source));
- const to=byNumber.get(+$('move-target').value)?.id, value=from[i];
+ const source=selectedHex,extra=slotKey==='extra',[main,...badges]=unpackObjects(objectAt(source));
+ const to=byNumber.get(+$('move-target').value)?.id, value=extra&&badges.includes(actionBadge)?actionBadge:(!extra?main:'');
  if(!value||!to||to===source){$('edit-status').textContent='Введи номер другого гекса от 01 до 56.';return;}
- const dest=unpackObjects(objectAt(to));
- if(dest[i]){$('edit-status').textContent=i===0?'На целевом гексе уже есть основной объект.':'На целевом гексе уже есть дополнительная метка.';return;}
- from[i]='';dest[i]=value;
- if(apply(()=>{objects[source]=packObjects(...from);objects[to]=packObjects(...dest)})){
-  const previous=slotKey;card(to);if(previous==='extra')setPickerLayer('extra');
+ const [target,...dest]=unpackObjects(objectAt(to));
+ if(extra?dest.includes(value)||(!multipleBadgesSupported&&dest.length):!!target){
+  $('edit-status').textContent=extra?'Эту метку нельзя добавить к уже стоящим на целевом гексе.':'На целевом гексе уже есть основной объект.';return;
+ }
+ if(apply(()=>{
+   objects[source]=extra?packObjects(main,...badges.filter(id=>id!==value)):packObjects('',...badges);
+   objects[to]=extra?packObjects(target,...dest,value):packObjects(value,...dest);
+ })){
+  card(to);if(extra){actionBadge=value;setPickerLayer('extra');}
   $('edit-status').textContent='Сохраняю перенос…';
  }
 };
@@ -754,6 +813,23 @@ function panelSection(kind,reveal=false){
  if(kind==='maps')wireMapManager(msg,reveal);
  if(kind==='object-guide'){
   d.querySelectorAll('[data-object-edit]').forEach(x=>x.onclick=()=>openCardEditor(x.dataset.objectEdit,+x.dataset.variant||null,true));
+  const hide=$('hide-all-icons'),cancel=$('cancel-hide-icons');
+  let confirmed=false;
+  if(hide&&cancel){
+   cancel.onclick=()=>{confirmed=false;cancel.hidden=true;hide.textContent='Скрыть все значки';msg('');};
+   hide.onclick=()=>{
+    if(!visibilitySupported||!canEdit||preview||mapBusy()||mapSaving||missionSaving)return;
+    if(!confirmed){confirmed=true;cancel.hidden=false;hide.textContent='Подтвердить скрытие';msg('Игроки не увидят значки и описания. Расстановка и тексты сохранятся.');return;}
+    const before=panelData.objectVisibility;
+    panelData.objectVisibility=objectVisibility=Object.fromEntries(allObjectIds().map(id=>[id,'hidden']));
+    if(!storePanel()){
+     if(before===undefined)delete panelData.objectVisibility;else panelData.objectVisibility=before;
+     objectVisibility=before??{};msg('Не удалось сохранить видимость.');return;
+    }
+    renderCardCopies();
+    panelSection('object-guide');$('panel-msg').textContent='Все значки скрыты. Нужный можно открыть отдельно.';
+   };
+  }
   if(reveal)revealEditor($('object-guide-title'));
  }
  if(kind==='people'||kind==='matches')wireExtra(kind,msg);
@@ -1379,12 +1455,15 @@ function renderCardCopies(){
    entry.textContent=button.hidden?'':!hasVisibleDescription(code)?'Описание скрыто организатором.':copyForEntry(code)||'Описание не задано.';
   }
  }
+ $('no-public-objects').hidden=!guestMode()||objectButtons.some(b=>!b.hidden);
 }
 function variantLabel(key,pick=iconVariant(key)){
  return '№ '+pick+' · '+objectCardIcons[key][2][pick-1][0];
 }
+function allObjectIds(){return Object.keys(objectCardIcons).flatMap(key=>objectCardIcons[key][2].map((_,i)=>key+':'+(i+1)));}
 function organizerObjectGuide(){
- return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить описание или настроить, что видят игроки.</p>'+
+ const hidden=allObjectIds().filter(id=>entryMode(id)==='hidden').length;
+ return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить описание или настроить, что видят игроки.</p><div class="object-bulk-actions"><button type="button" class="btn" id="hide-all-icons" '+(!visibilitySupported||hidden===35?'disabled':'')+'>Скрыть все значки</button><button type="button" class="btn" id="cancel-hide-icons" hidden>Отмена</button></div><p class="note">Скрыто от игроков: '+hidden+' из 35. Чтобы открыть один, выбери его и сохрани видимость.</p>'+
   Object.keys(objectCardIcons).map((key,i)=>{
    const [,,opts]=objectCardIcons[key];
    const buttons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title)+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span>'+(entryMode(key+':'+(n+1))==='public'?'':'<span class="note">'+visibilityLabel(entryMode(key+':'+(n+1)))+'</span>')+'</button>').join('');
@@ -1408,7 +1487,9 @@ function setPickerValues(main,extra){
  }
 }
 function setPickerLayer(slot){
- slotKey=slot;const selected=$(slot==='extra'?'assign-badge':'assign-object').value;
+ slotKey=slot;const field=$(slot==='extra'?'assign-badge':'assign-object');
+ if(slot==='extra'&&actionBadge)field.value=actionBadge;
+ const selected=field.value;
  groupKey=variantId(selected)?.key??keyForObject[selected]??groupsFor(slot)[0];updateObjectPicker();
 }
 function updateObjectPicker(){
@@ -1439,17 +1520,30 @@ function updateObjectPicker(){
   box.dataset.items=stamp;
  }
  for(const b of box.children)b.setAttribute('aria-pressed',String(b.dataset.objectValue===selected));
- const placed=unpackObjects(objectAt(selectedHex))[extra?1:0];
- $('object-slot-placed').textContent=placed?'На гексе: '+titleForEntry(placed)+'.':extra?'На гексе нет дополнительной метки.':'На гексе нет основного объекта.';
- choice.textContent=selected&&selected!==placed?'Для сохранения: '+titleForEntry(selected)+'.':'';
+ const [main,...badges]=unpackObjects(objectAt(selectedHex)), placed=extra?actionBadge:main;
+ const bag=$('hex-existing-badges');
+ bag.hidden=!extra||!badges.length;
+ const bagStamp=JSON.stringify([badges,actionBadge]);
+ if(extra&&bag.dataset.entries!==bagStamp){
+  bag.dataset.entries=bagStamp;
+  bag.replaceChildren(...badges.map(id=>{
+   const v=variantId(id),b=document.createElement('button');b.type='button';b.className='btn';b.dataset.badgeAction=id;
+   b.setAttribute('aria-pressed',String(id===actionBadge));
+   b.innerHTML=objectIcon(v.key,v.n)+'<span>'+escHTML(objectCardIcons[v.key][2][v.n-1][0])+'</span>';
+   b.onclick=()=>{actionBadge=id;select.value=id;updateObjectPicker();bag.querySelector('[aria-pressed=true]')?.focus();};return b;
+  }));
+ }
+ $('object-slot-placed').textContent=extra?(badges.length?'Меток на гексе: '+badges.length+'. Выбери метку, чтобы убрать или перенести её.':'На гексе нет дополнительной метки.'):(placed?'На гексе: '+titleForEntry(placed)+'.':'На гексе нет основного объекта.');
+ const pending=selected&&!(extra?badges.includes(selected):selected===placed);
+ choice.textContent=pending?'Для сохранения: '+titleForEntry(selected)+'.':'';
  choice.hidden=!choice.textContent;
  desc.hidden=!selected;
  if(desc.dataset.entry!==selected){desc.dataset.entry=selected;desc.open=true;}
  $('hex-entry-copy').textContent=selected?copyForEntry(selected)||'Описание не задано.':'';
  const mode=entryMode(selected), tag=$('hex-entry-visibility');
  tag.textContent=visibilityLabel(mode);tag.hidden=!selected||mode==='public';
- $('save-object').textContent=extra?'Сохранить метку':'Сохранить объект';
- $('save-object').disabled=selected===placed||!selected;
+ $('save-object').textContent=extra?'Добавить метку':'Сохранить объект';
+ $('save-object').disabled=!pending;
  $('remove-object').textContent=extra?'Убрать метку':'Убрать объект';
  $('remove-object').hidden=!placed;
  $('move-object-panel').hidden=!placed;
@@ -2135,7 +2229,7 @@ function installState(data,reopen=false){
  const nextMap=pinnedMapId(data.panel),switching=nextMap!==PRIMARY_MAP,newSeason=seasonOf(panelData)!==seasonOf(data.panel);
  panelData=structuredClone(data.panel);
  objectVisibility=panelData.objectVisibility??{};liveIconCopy=panelData.cardCopy??{};
- if(data.objectVisibilityVersion!==undefined)visibilitySupported=data.objectVisibilityVersion===1;
+ if(data.objectVisibilityVersion!==undefined){visibilitySupported=data.objectVisibilityVersion>=1;multipleBadgesSupported=data.objectVisibilityVersion>=2;}
  if(switching){PRIMARY_MAP=current=nextMap;brush='off';edit=false;selectedHex=0;objectPlacement=false;}
  if(newSeason){tourValue=roundId=1;correctionTour=null;editingGame=null;preferredHex=0;}
  missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
@@ -2187,9 +2281,24 @@ for(const name of ['input','change'])document.addEventListener(name,e=>{
 });
 $('panel-close').addEventListener('click',()=>{dirty=false;void syncTick();});
 $('tile-back').addEventListener('click',()=>{dirty=false;queueMicrotask(()=>void syncTick());});
-window.addEventListener('focus',()=>void syncTick());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)void syncTick();});
-setInterval(()=>void syncTick(),2500);
+let revisionTimer;
+const revisionDelay=()=>mobileView?(canEdit?5000:10000):2500;
+const canPoll=()=>!document.hidden&&navigator.onLine!==false;
+function queueRevisionCheck(){
+ clearTimeout(revisionTimer);
+ if(canPoll())revisionTimer=setTimeout(wakeRevisionCheck,revisionDelay());
+}
+async function wakeRevisionCheck(){
+ clearTimeout(revisionTimer);
+ if(!canPoll())return;
+ await syncTick();
+ queueRevisionCheck();
+}
+window.addEventListener('focus',()=>void wakeRevisionCheck());
+window.addEventListener('online',()=>void wakeRevisionCheck());
+window.addEventListener('offline',()=>clearTimeout(revisionTimer));
+document.addEventListener('visibilitychange',()=>void wakeRevisionCheck());
+queueRevisionCheck();
 syncNotice(connectionOK?'Общий журнал онлайн':'Нет связи с журналом. Карта показана без текущих правок.');
 
 
