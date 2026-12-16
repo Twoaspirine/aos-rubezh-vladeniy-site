@@ -526,14 +526,85 @@ function refresh(){
  $('border-note').textContent=placement?'Расстановка объектов не меняет сторону гекса.':edit?(layer==='start'?'Выбери гекс и назначь стартовую сторону. Изменения сохраняются в общем журнале.':'Выбери гекс, чтобы изменить владельца или объект. Результат боя в журнале сохранится.'):(showExample()?'Синий — сторона А, оранжевый — сторона Б. Реальная стартовая разметка ещё не задана.':layer==='start'?'Показана сохранённая стартовая разметка.':counts.slice(1).every(n=>n===0)?'Владений на этот тур пока нет.':'Показаны владения на выбранный тур.');
  if(selectedHex)updateTileContent();
 }
-$('map-scale-toggle').onclick=()=>{
- const box=$('mapbox'),btn=$('map-scale-toggle'),on=box.classList.toggle('zoom');
- btn.setAttribute('aria-pressed',String(on));
- btn.textContent=on?'Показать карту целиком':'Увеличить карту';
- $('map-scale-help').hidden=!on;
- if(on)box.scrollLeft=Math.max(0,(box.scrollWidth-box.clientWidth)/2);
- else {box.scrollLeft=0;box.scrollTop=0;}
-};
+{
+ const box=$('mapbox'),svg=box.querySelector('svg'),plus=$('map-zoom-in'),minus=$('map-zoom-out'),reset=$('map-zoom-reset'),level=$('map-zoom-level');
+ const original=svg.viewBox.baseVal,W=original.width,H=original.height;
+ let zoom=1,left=0,top=0,drag=null,touch=null,blockClickUntil=0;
+ const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
+ const middle=()=>{const r=svg.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}};
+ const point=({x,y})=>new DOMPoint(x,y).matrixTransform(svg.getScreenCTM().inverse());
+ function draw(){
+  const w=W/zoom,h=H/zoom;
+  left=clamp(left,0,W-w);top=clamp(top,0,H-h);
+  svg.setAttribute('viewBox',`${left} ${top} ${w} ${h}`);
+  box.classList.toggle('map-magnified',zoom>1);
+  minus.disabled=reset.disabled=zoom<=1;plus.disabled=zoom>=4;
+  level.textContent=Math.round(zoom*100)+'%';
+ }
+ function scale(next,from=middle(),to=from){
+  const z=clamp(next,1,4),p=point(from),q=point(to),ratio=zoom/z;
+  left=p.x-(q.x-left)*ratio;top=p.y-(q.y-top)*ratio;zoom=z;draw();
+ }
+ plus.onclick=()=>scale(zoom*1.25);
+ minus.onclick=()=>scale(zoom/1.25);
+ reset.onclick=()=>scale(1);
+ svg.addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.metaKey||!e.deltaY||!e.cancelable)return;
+  if(e.deltaY>0&&zoom<=1)return;
+  e.preventDefault();
+  const dy=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?120:1);
+  scale(zoom*Math.exp(-clamp(dy,-160,160)*.0024),{x:e.clientX,y:e.clientY});
+ },{passive:false});
+ svg.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='touch'||e.button!==0||zoom<=1)return;
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};
+ });
+ svg.addEventListener('pointermove',e=>{
+  if(!drag||drag.id!==e.pointerId||!e.buttons)return;
+  if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;
+  if(!drag.moved){drag.moved=true;svg.setPointerCapture(e.pointerId);box.classList.add('map-panning')}
+  scale(zoom,drag,{x:e.clientX,y:e.clientY});drag.x=e.clientX;drag.y=e.clientY;
+ });
+ const stopDrag=e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  if(drag.moved)blockClickUntil=performance.now()+350;
+  box.classList.remove('map-panning');drag=null;
+ };
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(name,stopDrag);
+ svg.addEventListener('pointerleave',e=>{if(drag&&!drag.moved)stopDrag(e)});
+ const touchPoint=t=>({x:t.clientX,y:t.clientY});
+ const two=(a,b)=>({x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)});
+ svg.addEventListener('touchstart',e=>{
+  if(e.touches.length>=2){if(e.cancelable)e.preventDefault();touch={...two(e.touches[0],e.touches[1]),moved:true};}
+  else if(e.touches.length===1){touch={...touchPoint(e.touches[0]),moved:false};}
+ },{passive:false});
+ svg.addEventListener('touchmove',e=>{
+  if(!touch)return;
+  if(e.touches.length>=2){
+   if(e.cancelable)e.preventDefault();
+   const pos=two(e.touches[0],e.touches[1]);
+   if(pos.d>=5&&touch.d>=5)scale(zoom*pos.d/touch.d,touch,pos);
+   touch={...pos,moved:true};return;
+  }
+  if(e.touches.length!==1||zoom<=1)return;
+  const pos=touchPoint(e.touches[0]);
+  if(!touch.moved&&Math.hypot(pos.x-touch.x,pos.y-touch.y)<6)return;
+  if(e.cancelable)e.preventDefault();
+  scale(zoom,touch,pos);touch={...pos,moved:true};
+ },{passive:false});
+ const stopTouch=e=>{
+  if(touch?.moved){blockClickUntil=performance.now()+350;if(e.cancelable)e.preventDefault();}
+  touch=e.touches.length===1?{...touchPoint(e.touches[0]),moved:true}:null;
+ };
+ svg.addEventListener('touchend',stopTouch,{passive:false});
+ svg.addEventListener('touchcancel',stopTouch,{passive:false});
+ svg.addEventListener('click',e=>{
+  if(e.detail&&performance.now()<blockClickUntil){e.preventDefault();e.stopImmediatePropagation();}
+ },true);
+ for(const id of ['tour','style-picker'])$(id)?.addEventListener('change',()=>scale(1));
+ $('map-current-view').addEventListener('click',()=>scale(1));
+ draw();
+}
 $('edit-toggle').addEventListener('click',()=>{if(!canEdit||preview||mapBusy())return;edit=objectPlacement?true:!edit;objectPlacement=false;brush='off';refresh()});
 function setOwner(id,side){
  if(current!==PRIMARY_MAP){results[id]=side;return;}
