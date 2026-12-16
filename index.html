@@ -267,6 +267,11 @@ html{overflow-anchor:none}
 .map-zoom-controls .btn{width:44px;height:44px;min-height:44px;padding:0;display:grid;place-items:center;font-size:1.26rem;background:#1a221a;color:#f1e8d3;border-color:#a88e52;box-shadow:0 2px 6px #0008}
 .map-zoom-controls .btn:disabled{opacity:.82;color:#a8a492;border-color:#615e47}
 #map-zoom-level{text-align:center;background:#182019;color:#f1e8d3;border-radius:4px;padding:2px 3px;font-size:.72rem}
+@media(max-width:1039px){
+ .map-zoom-controls{position:static;display:flex;align-items:center;justify-content:flex-end;gap:6px;margin:0 0 6px}
+ .map-zoom-controls .btn{flex:none}
+ #map-zoom-level{min-width:42px}
+}
 #mapbox:not(.zoom){overflow:hidden}
 #mapbox>svg{touch-action:pan-y;user-select:none;-webkit-user-select:none}
 #mapbox.map-magnified>svg{touch-action:none;cursor:grab}
@@ -324,5 +329,5 @@ html{overflow-anchor:none}
 </div><div id="panel-content" hidden></div></aside>
 
 <dialog id="rule-expanded" aria-labelledby="rule-expanded-title"><div class="rule-expanded-layout"><header><h2 id="rule-expanded-title">Текст регламента</h2><button class="btn" type="button" id="rule-expanded-close" aria-label="Закрыть без изменений">×</button></header><textarea id="rule-expanded-text" aria-label="Текст регламента" maxlength="18000"></textarea><p class="note">«Вставить в форму» не публикует правила.</p><div class="panel-actions"><button type="button" class="btn" id="rule-expanded-cancel">Отмена</button><button type="button" class="btn primary" id="rule-expanded-apply">Вставить в форму</button></div></div></dialog>
-<script type="module" src="./app.js?v=map-gesture-zoom-20261216"></script>
+<script type="module" src="./app.js?v=mobile-toolbar-link-20261216"></script>
 </body></html>

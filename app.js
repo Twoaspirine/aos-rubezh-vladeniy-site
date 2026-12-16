@@ -18,15 +18,33 @@ function newSyncRequest(method,path){
  if(token())x.setRequestHeader('x-aos-session',token());
  return x;
 }
+async function requestJson(run,ms){
+ const ctrl=new AbortController();
+ const timeout=setTimeout(()=>ctrl.abort(),ms);
+ try{
+  const response=await run(ctrl.signal);
+  let data;
+  try {data=await response.json();}
+  catch (error){ if(ctrl.signal.aborted)throw error; if(response.ok)throw error; }
+  return {response,data};
+ }catch(error){
+  if(ctrl.signal.aborted)throw Error('Сервер не ответил вовремя. Попробуй ещё раз.');
+  if(error instanceof TypeError)throw Error('Нет связи с сервером кампании. Проверь интернет и попробуй ещё раз.');
+  throw error;
+ }finally{clearTimeout(timeout);}
+}
 function revisionFetch(){
- return fetch(backendOrigin+'/rest/v1/ordos_revision?id=eq.1&select=revision',{headers:{apikey:key},cache:'no-store',signal:AbortSignal.timeout(8500)});
+ return requestJson(signal=>fetch(backendOrigin+'/rest/v1/ordos_revision?id=eq.1&select=revision',{headers:{apikey:key},cache:'no-store',signal}),3500);
+}
+function getOnlineState(){
+ return requestJson(signal=>apiFetch('/api/state',{signal}),8500);
 }
 let connectionOK=false;
 let boot={revision:0,map:null,panel:null,account:null};
 try{
- const res=await apiFetch('/api/state',{signal:AbortSignal.timeout(8500)});
- if(!res.ok)throw Error();
- boot=await res.json();connectionOK=true;
+ const {response,data}=await getOnlineState();
+ if(!response.ok||!data||!Number.isInteger(data.revision))throw Error();
+ boot=data;connectionOK=true;
  if(token()&&!boot.account)setToken('');
 }catch{}
 let revision=boot.revision;
@@ -2386,25 +2404,31 @@ async function syncTick(force=false){
  if(syncing||document.hidden&&!force)return;
  syncing=true;
  try{
-  const summary=await revisionFetch();
-  if(!summary.ok)throw Error();
-  const [status]=await summary.json(); if(!status)throw Error();
   const recovering=!connectionOK;
-  if(status.revision<revision||(!force&&!recovering&&status.revision===shownRevision))return;
-  remoteRevision=status.revision;
+  if(!force&&!recovering){
+   // The small revision check is an optimization, not a prerequisite for recovery.
+   const status=await revisionFetch().then(({response,data})=>response.ok?data?.[0]:null).catch(()=>null);
+   if(Number.isInteger(status?.revision)){
+    if(status.revision<revision||status.revision===shownRevision)return;
+    remoteRevision=status.revision;
+   }
+  }
   if(editingNow()&&!force){
    if(!mapNeedsReview&&!mapBusy())syncNotice('Есть правки в другой вкладке. Открытая форма не сброшена.');
    if(!mapBusy())syncButton.hidden=false;return;
   }
-  const result=await apiFetch('/api/state',{signal:AbortSignal.timeout(8500)});if(!result.ok)throw Error();
-  const fresh=await result.json();if(fresh.revision<revision)return;
+  const {response,data:fresh}=await getOnlineState();
+  if(!response.ok||!fresh||!Number.isInteger(fresh.revision))throw Error();
+  if(fresh.revision<revision)return;
   if(editingNow()&&!force){syncButton.hidden=false;return;}
   if(canEdit&&!fresh.account){syncNotice('Сеанс закончился. Войди снова, чтобы сохранять.',true);return;}
   if(!force&&!recovering&&fresh.revision===shownRevision)return;
   connectionOK=true;
   revision=fresh.revision;remoteRevision=revision;shownRevision=revision;
   mapNeedsReview=false;installState(fresh,true);syncNotice('Обновлено из общего журнала');
- }catch{connectionOK=false;if(!mapNeedsReview&&!mapBusy())syncNotice('Связь с журналом прервалась. Проверяю снова.',true);}
+ }catch{connectionOK=false;if(!mapNeedsReview&&!mapBusy()){
+  syncNotice('Нет связи с журналом. Пробую подключиться снова.',true);syncButton.hidden=false;
+ }}
  finally{syncing=false;}
 }
 syncButton.onclick=()=>{if(editingNow(true)&&!confirm('Обновить данные? Несохранённые поля открытой формы будут сброшены.'))return;dirty=false;void syncTick(true);};
@@ -2432,6 +2456,7 @@ window.addEventListener('offline',()=>clearTimeout(revisionTimer));
 document.addEventListener('visibilitychange',()=>void wakeRevisionCheck());
 queueRevisionCheck();
 syncNotice(connectionOK?'Общий журнал онлайн':'Нет связи с журналом. Карта показана без текущих правок.');
+if(!connectionOK)syncButton.hidden=false;
 
 
 
@@ -2457,9 +2482,8 @@ loginDialog.querySelector('form').onsubmit=async e=>{
  e.preventDefault();const f=e.currentTarget, values=new FormData(f), status=f.querySelector('#login-error'), button=f.querySelector('[type=submit]');
  button.disabled=true;status.textContent='Вхожу…';
  try{
-  const req=await apiFetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:values.get('login'),password:values.get('password')}),signal:AbortSignal.timeout(12000)});
-  const ans=await req.json();
-  if(!req.ok||!/^([a-f0-9]{64})$/.test(ans.token||''))throw Error(ans.error||'Вход не выполнен.');
+  const {response:req,data:ans}=await requestJson(signal=>apiFetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:values.get('login'),password:values.get('password')}),signal}),12000);
+  if(!req.ok||!/^([a-f0-9]{64})$/.test(ans?.token||''))throw Error(ans?.error||(req.status>=500?'Сервер временно недоступен. Попробуй ещё раз.':'Вход не выполнен.'));
   setToken(ans.token);location.reload();
  }catch(err){status.textContent=err.message==='Failed to fetch'?'Нет связи с сервером кампании.':err.message;button.disabled=false;}
 };
