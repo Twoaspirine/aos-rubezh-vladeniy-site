@@ -185,8 +185,11 @@ const tiles=[...document.querySelectorAll('.tile')], buttons=[...document.queryS
 let PRIMARY_MAP=pinnedMapId(boot.panel),current=PRIMARY_MAP,last=null,mapPrefs={},archiveMapCard=null;
 const grid=MAP_GEOMETRY, byId=new Map(grid.map(t=>[t.id,t])), byNumber=new Map(grid.map(t=>[t.n,t]));
 const numberOf=id=>String(byId.get(Number(id))?.n??"—").padStart(2,"0");
+const CURRENT_ASH_MAP_ART='./assets/map-ash-mixed-20261216.webp';
+function mapArtworkSrc(index,archived=false){return index===3&&!archived?CURRENT_ASH_MAP_ART:maps[index].src;}
 function setMapArtwork(index){
- const src=maps[index].src,art=$('artwork');
+ const src=mapArtworkSrc(index,!!visibleSnapshot&&visibleSnapshot.ashArt!=='mixed-v1'),art=$('artwork');
+ art.setAttribute('preserveAspectRatio',src===CURRENT_ASH_MAP_ART?'xMidYMid slice':'xMidYMid meet');
  if(art.getAttribute('href')===src)return;
  art.setAttribute('href',src);art.setAttributeNS('http://www.w3.org/1999/xlink','href',src);
  document.querySelector('.hero').style.setProperty('--hero','url("'+new URL(src,document.baseURI).href+'")');
@@ -409,7 +412,7 @@ function artMapId(){
 function refresh(){
  const mode=2;
  $('style-picker').hidden=!edit;
- if(edit)buttons.forEach((b,i)=>{const img=b.querySelector('img');if(!mapRecord(i).removed&&!img.hasAttribute('src'))img.src=maps[i].src;});
+ if(edit)buttons.forEach((b,i)=>{const img=b.querySelector('img');if(!mapRecord(i).removed&&!img.hasAttribute('src'))img.src=mapArtworkSrc(i);});
  if((!edit&&current!==PRIMARY_MAP)||mapRecord(current)?.removed)show(PRIMARY_MAP);
  setMapArtwork(artMapId());
  sectionLayer.replaceChildren();
@@ -710,7 +713,7 @@ function panelSection(kind,reveal=false){
    if(!r.start||!r.end){msg('Сначала сохрани даты тура.');return}
    if(panelData.matches.some(g=>g.tour===r.id&&g.result==='Назначен')){msg('В туре есть пары без результата. Заверши их или удали до закрытия.');return}
    if(closer.dataset.confirm!=='yes'){closer.dataset.confirm='yes';closer.textContent='Подтвердить закрытие';msg('Будет сохранён неизменяемый снимок тура в архиве.');return}
-   r.closed=true;if(!panelData.archive.some(x=>x.round.id===r.id))panelData.archive.push(structuredClone({round:r,matches:panelData.matches.filter(x=>x.tour===r.id),cardCopy:panelData.cardCopy,people:panelData.people,map:PRIMARY_MAP,mapCard:activeMapData(),gridVersion:2,sideNames:structuredClone(panelData.sideNames??[]),extraSides:structuredClone(panelData.extraSides??{}),retiredSides:structuredClone(panelData.retiredSides??{}),...(current===PRIMARY_MAP?territoryState():primaryTerritories),battleOwners:Object.fromEntries(battlesThrough(r.id)),missions:missionsAt(r.id),rules:liveFor('rules',r.id),teamA:panelData.teamA,teamB:panelData.teamB}));audit('Тур закрыт','Тур '+r.id);const next=panelData.rounds.find(t=>!t.closed);if(next){tourValue=next.id;roundId=next.id;}panelSection('rounds');renderPublic();stored(next?'Тур '+r.id+' закрыт. Игрокам доступен тур '+next.id+'.':'Тур '+r.id+' закрыт. Все туры завершены.');
+   r.closed=true;if(!panelData.archive.some(x=>x.round.id===r.id))panelData.archive.push(structuredClone({round:r,matches:panelData.matches.filter(x=>x.tour===r.id),cardCopy:panelData.cardCopy,people:panelData.people,ashArt:'mixed-v1',map:PRIMARY_MAP,mapCard:activeMapData(),gridVersion:2,sideNames:structuredClone(panelData.sideNames??[]),extraSides:structuredClone(panelData.extraSides??{}),retiredSides:structuredClone(panelData.retiredSides??{}),...(current===PRIMARY_MAP?territoryState():primaryTerritories),battleOwners:Object.fromEntries(battlesThrough(r.id)),missions:missionsAt(r.id),rules:liveFor('rules',r.id),teamA:panelData.teamA,teamB:panelData.teamB}));audit('Тур закрыт','Тур '+r.id);const next=panelData.rounds.find(t=>!t.closed);if(next){tourValue=next.id;roundId=next.id;}panelSection('rounds');renderPublic();stored(next?'Тур '+r.id+' закрыт. Игрокам доступен тур '+next.id+'.':'Тур '+r.id+' закрыт. Все туры завершены.');
   };
  }
  if(kind==='missions'){wireMissionManager(msg);if(reveal)revealEditor($('mission-new')||$('panel-content'))}
@@ -1179,8 +1182,28 @@ $('tour').addEventListener('change',()=>{const chosen=+$('tour').value;if(getRou
 const cardNodes=[...document.querySelectorAll('[data-card-copy]')];
 const originalCopy=Object.fromEntries(cardNodes.map(x=>[x.dataset.cardCopy,x.textContent.trim()]));
 const keyForObject={'Крепость':'fort-text','Руины':'ruins-text','Врата Царств':'gate-text','Место Силы':'power-text'};
-const editorNames={'matches-text':'Матчи','attack-text':'Атака и оборона','territory-text':'Территории','fort-text':'Крепость','ruins-text':'Руины','gate-text':'Врата Царств','power-text':'Место Силы'};
-panelData.cardCopy??={};
+const editorNames={'matches-text':'Матчи','attack-text':'Атака и оборона','territory-text':'Территории','fort-text':'Крепость','ruins-text':'Руины','gate-text':'Врата Царств','power-text':'Место Силы','event-text':'Событие','relic-text':'Реликвия','omen-text':'Знамение'};
+const objectCardIcons={"fort-text":["#e7c786",1,[["Бастион","M4 27V9h5v5h5V9h5v5h5V9h4v18H4Zm9 0v-7h6v7"],["Двойная башня","M3 27V8h7v4h12V8h7v19H3Zm8 0v-5a5 5 0 0 1 10 0v5M6 17h1m18 0h1"],["Цитадель","M3 27h26V15l-7-5-6 4-6-4-7 5v12Zm10 0v-6a3 3 0 0 1 6 0v6M12 12V6h8v6m-4-6V3l6 1-6 2"],["Крепостные ворота","M4 27V7h5v5h4V7h6v5h4V7h5v20H4Zm6 0v-6a6 6 0 0 1 12 0v6M13 21h6m-6 3h6m-3-7v10"],["Донжон","M8 28h16l-2-12V5h-4v4h-4V5h-4v11L8 28Zm5 0v-6h6v6m-6-13v2m6-2v2"]]],"ruins-text":["#d7ab8b",2,[["Разбитая арка","M3 27h26M6 27V14l4-7 5-2-2 6 3 3m10 13V14l-4-7-4-2v6l-3 3m-4 13v-9l2-3m8 12v-9l-2-3"],["Две колонны","M3 27h26M6 27V8l3 2 3-4v21M20 27V13l4-5 3 3v16m-17-10H7m17 4h3"],["Обвал","M3 27h26M5 26v-6h8m-2 0 2-7h7v13m-4-13V6h9v12m-5 2h7v7m-13-7 3 3-2 4"],["Павший шпиль","M3 27h26m-21 0V15l7-9 5 6-4 3 3 4m3 8v-9l4 4v5m-14-1v-5h4v5"],["Осколки стены","M3 27h26M6 27V10h5v5h4v-3l5 4v3h6v8M6 21h7m-1-6v6m8-3v5m3 4v-4h3"]]],"gate-text":["#9fdce1",1,[["Рунная арка","M5 27V15a11 11 0 0 1 22 0v12H5Zm5 0V15a6 6 0 0 1 12 0v12m-8-10 2-3 2 3-2 4-2-4Z"],["Кольцо перехода","M10 26a11 11 0 1 1 12 0M12 24a8 8 0 1 1 8 0M5 27h22m-11-16 3 5-3 4-3-4 3-5Z"],["Раскол","M5 8v19h22V8l-5-4-4 5m-4-4-4-1-5 4Zm11 2-5 9 5-1-3 9 10-13-6 1 3-7"],["Две стелы","M4 27h5V10L6 5l-2 5v17Zm19 0h5V10l-2-5-3 5v17Zm-11-6 7-10m-7 4 7 6m-7 5h7"],["Зеркальные врата","M5 27h22V16L16 4 5 16v11Zm5 0v-9l6-7 6 7v9m-8-6 2 2 2-2-2-2-2 2Z"]]],"power-text":["#dfc2ff",1,[["Маркер цели","M5 13a11 11 0 0 1 8-8m6 0a11 11 0 0 1 8 8m0 6a11 11 0 0 1-8 8m-6 0a11 11 0 0 1-8-8m11-8 5 5-5 5-5-5 5-5ZM16 3v4m13 9h-4m-9 9v4M3 16h4"],["Рунный круг","M16 4 26 10v12l-10 6-10-6V10l10-6Zm0 6 5 6-5 6-5-6 5-6Zm-10 0 5 3m10 6 5 3m0-12-5 3m-10 6-5 3"],["Монолит","M4 26h24m-22-4h20m-16 0 1-13 5-5 5 5 1 13m-6-12v8m-3-4h6"],["Вихрь","M27 20a12 12 0 1 0-5 6m-5-17a7 7 0 1 1-7 7m9-2-3 5-3-5 3-4 3 4Z"],["Три камня","M3 26h26m-24 0 2-9 3-3 2 12m8 0 2-12 3 3 2 9m-14-12 3-9 3 9-3 5-3-5Z"]]],"event-text":["#f2aa80",1,[["Череп","M7 21a10 10 0 1 1 18 0l-4 2v4H11v-4l-4-2Zm4-6 2 2-2 2-2-2 2-2Zm10 0 2 2-2 2-2-2 2-2Zm-5 4-2 3h4l-2-3Zm-2 5v3m4-3v3"],["Череп на печати","M16 3 28 10v12l-12 7-12-7V10l12-7Zm-5 16a6 6 0 1 1 10 0l-2 1v3h-6v-3l-2-1Zm2-3h1m4 0h1"],["Треснувшая маска","M5 6h22l-2 15-9 7-9-7L5 6Zm5 8 3 2m9-2-3 2m-5 6h4m-1-16-3 6 4 4-3 6"],["Глаз","M3 16s5-8 13-8 13 8 13 8-5 8-13 8-13-8-13-8Zm13-5 3 5-3 5-3-5 3-5Zm0-7V2m0 28v-2"],["Колокол","M6 22h20l-3-4v-7a7 7 0 0 0-14 0v7l-3 4Zm7 3a3 3 0 0 0 6 0m-3-22V1"]]],"relic-text":["#f3d577",3,[["Запечатанный ковчег","M4 13h24v12H4V13Zm0 0 4-7h16l4 7M4 18h24m-14-1h4v6h-4v-6Z"],["Осколок короны","M4 8l6 5 6-8 6 8 6-5-4 16H8L4 8Zm4 12h16m-8-11-3 7 5 1-2 7"],["Реликварий","M6 27h20m-17-1V11l7-6 7 6v15H9Zm7-12 4 4-4 4-4-4 4-4Zm0-9V2"],["Запечатанный свиток","M7 7h17a3 3 0 0 1 0 6h-3v12H7a3 3 0 0 1 0-6h4V7m10 6V7m-6 6h3m-3 4h3m-3 4h3"],["Кубок","M10 5h12v10a6 6 0 0 1-12 0V5Zm0 3H5v4a5 5 0 0 0 5 5m12-9h5v4a5 5 0 0 1-5 5m-6 4v6m-6 0h12"]]],"omen-text":["#a6caae",1,[["Падающая звезда","M20 14l2 5 5 1-4 3 1 5-4-3-5 3 1-5-4-3 5-1 3-5ZM5 4l9 9M12 3l6 6M3 11l6 6"],["Лунное затмение","M26 9a11 11 0 1 0 0 14 9 9 0 0 1 0-14Zm-6 7h4m-2-2v4m5-12h3m-1-2v4"],["Дурная звезда","M16 3v26M3 16h26M7 7l18 18M25 7 7 25m9-15 6 6-6 6-6-6 6-6Z"],["Чёрное солнце","M16 8a8 8 0 1 0 0 16 8 8 0 1 0 0-16Zm0-5v2m0 22v2M3 16h2m22 0h2M7 7l2 2m14 14 2 2M7 25l2-2M23 9l2-2"],["Три знака","M16 3 28 25H4L16 3Zm0 7 3 4-3 4-3-4 3-4Zm-5 10v2m10-2v2"]]]};
+const objectButtons=[...document.querySelectorAll('[data-object-card]')];
+const iconOverride=key=>'icon:'+key;
+function cardSource(){return visibleSnapshot?(visibleSnapshot.cardCopy??{}):(panelData.cardCopy??{});}
+function iconVariant(key){
+ const cfg=objectCardIcons[key];
+ const value=Number(cardSource()[iconOverride(key)]);
+ return Number.isInteger(value)&&value>=1&&value<=5?value:cfg[1];
+}
+function objectIcon(key,variant){
+ const [color,,opts]=objectCardIcons[key],path=opts[variant-1][1];
+ return '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="'+path+'" stroke="'+color+'" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+for(const button of objectButtons)button.addEventListener('click',()=>{
+ const show=button.getAttribute('aria-expanded')!=='true';
+ for(const item of objectButtons){
+  const on=show&&button===item;
+  item.setAttribute('aria-expanded',String(on));
+  $(item.getAttribute('aria-controls')).hidden=!on;
+ }
+});
 function updateBarOffset(){
  const rect=document.querySelector('header.bar').getBoundingClientRect();
  document.documentElement.style.setProperty('--bar-offset',Math.max(0,rect.bottom)+'px');
@@ -1188,28 +1211,75 @@ function updateBarOffset(){
 window.addEventListener('scroll',()=>{if(!$('organizer').hidden)updateBarOffset()},{passive:true});
 window.addEventListener('resize',updateBarOffset);
 function displayCopy(key){
- const source=visibleSnapshot?(visibleSnapshot.cardCopy??{}):panelData.cardCopy;
- return Object.hasOwn(source,key)?source[key]:(originalCopy[key]??'');
+ const source=cardSource();
+ return typeof source[key]==='string'?source[key]:(originalCopy[key]??'');
 }
 function renderCardCopies(){
  for(const p of cardNodes){p.textContent=displayCopy(p.dataset.cardCopy);p.hidden=!p.textContent;}
+ for(const item of objectButtons){
+  const k=item.dataset.objectCard,variant=iconVariant(k);
+  const [color,,opts]=objectCardIcons[k];
+  item.querySelector('path').setAttribute('d',opts[variant-1][1]);
+  const symbol=({ 'fort-text':'fort','ruins-text':'ruins','gate-text':'gate','power-text':'power' })[k];
+  if(symbol){
+   const path=$(symbol)?.querySelector('path');
+   if(path){
+    path.setAttribute('d',opts[variant-1][1]);
+    path.setAttribute('transform','translate(-16 -16)');
+    path.setAttribute('stroke',color);
+    path.setAttribute('stroke-width','2');
+   }
+  }
+  const placeholder=document.querySelector('[data-no-object-copy="'+k+'"]');
+  placeholder.hidden=!!displayCopy(k);
+ }
 }
 function openCardEditor(key){
- if(!organizerMode||preview||!Object.hasOwn(originalCopy,key))return;
+ if(!canEdit||!organizerMode||preview||!Object.hasOwn(originalCopy,key))return;
  activePanel='card:'+key;
  document.querySelectorAll('#organizer [data-panel]').forEach(x=>x.setAttribute('aria-expanded','false'));
  const content=$('panel-content');content.hidden=false;
- content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+editorNames[key]+'</h3><p class="note">Здесь меняется именно текст карточки. Правила подсчёта и результаты боёв не меняются.</p><form id="card-edit-form"><label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(displayCopy(key))+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить текст</button><button class="btn" type="button" id="card-clear">Убрать текст</button></div></form><p id="panel-msg" role="status"></p></div>';
+ const config=objectCardIcons[key], current=displayCopy(key);
+ const variants=config?'<fieldset class="object-icon-choices"><legend>Вариант значка</legend><div class="object-variants">'+config[2].map(([label],i)=>'<label class="object-variant"><input type="radio" name="object-icon" value="'+(i+1)+'" '+(iconVariant(key)===i+1?'checked':'')+'>'+objectIcon(key,i+1)+'<span>'+escHTML(label)+'</span></label>').join('')+'</div></fieldset>':'';
+ content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+editorNames[key]+'</h3><p class="note">Здесь меняется карточка, а не владение гексом или результаты боёв.</p><form id="card-edit-form">'+variants+'<label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
  $('panel-back').onclick=()=>panelSection(null);
- const set=v=>{
-   const y=window.scrollY,x=window.scrollX;
-   panelData.cardCopy[key]=v;renderCardCopies();
-   window.scrollTo({top:y,left:x,behavior:'instant'});
-   $('panel-msg').textContent=storePanel()?(v?'Текст сохранён.':'Текст убран. Карточка и возможность редактирования остались.'):'Применено, но не сохранится после закрытия браузера.';
+ const form=$('card-edit-form'),clear=$('card-clear'),field=$('card-new');
+ const status=$('panel-msg');
+ let confirming=false;
+ function resetConfirmation(){confirming=false;clear.textContent='Удалить описание';}
+ form.oninput=resetConfirmation;
+ const set=(v,pick)=>{
+   if(!canEdit||!organizerMode||preview||$('organizer').hidden)return false;
+   if(v===displayCopy(key)&&(!pick||pick===iconVariant(key))){
+    status.textContent='Нет изменений.';resetConfirmation();return true;
+   }
+   const y=window.scrollY,x=window.scrollX, panelTop=$('organizer').scrollTop;
+   const before=panelData.cardCopy, textChanged=v!==displayCopy(key);
+   const changes={...before};
+   if(textChanged)changes[key]=v;
+   if(pick&&pick!==iconVariant(key))changes[iconOverride(key)]=String(pick);
+   panelData.cardCopy=changes;
+   if(!storePanel()){
+    if(before===undefined)delete panelData.cardCopy;else panelData.cardCopy=before;
+    status.textContent='Не удалось сохранить. '+($('online-sync')?.textContent??'');
+    return false;
+   }
+   renderCardCopies();
+   if($('territory').open)updateTileContent();
+   $('organizer').scrollTop=panelTop;
+   if(window.scrollY!==y||window.scrollX!==x)window.scrollTo({top:y,left:x,behavior:'instant'});
+   status.textContent=textChanged&&!v?'Описание удалено. Значок остался.':'Карточка сохранена.';
+   resetConfirmation();
+   clear.disabled=!v;
+   return true;
  };
- $('card-edit-form').onsubmit=e=>{e.preventDefault();set($('card-new').value.trim())};
- $('card-clear').onclick=()=>{$('card-new').value='';set('')};
- revealEditor($('card-edit-form'),$('card-new'));
+ form.onsubmit=e=>{e.preventDefault();const choice=Number(form.querySelector('[name="object-icon"]:checked')?.value);set(field.value.trim(),config&&[1,2,3,4,5].includes(choice)?choice:null);};
+ clear.disabled=!current;
+ clear.onclick=()=>{
+  if(!confirming){confirming=true;clear.textContent='Подтвердить удаление';status.textContent='Будет удалён только текст. Значок останется.';return}
+  if(set('',null))field.value='';
+ };
+ revealEditor(form,field);
 }
 document.querySelectorAll('[data-edit-card]').forEach(b=>b.onclick=()=>{openOrganizer();panelSection('card:'+b.dataset.editCard)});
 function renderRosters(){
