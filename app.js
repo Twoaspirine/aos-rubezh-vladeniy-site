@@ -28,6 +28,8 @@ try{
 }catch{}
 let revision=boot.revision;
 const canEdit=Boolean(boot.account);
+let objectVisibility=boot.panel?.objectVisibility??{},liveIconCopy=boot.panel?.cardCopy??{};
+let visibilitySupported=boot.objectVisibilityVersion===1;
 
 const absent=Symbol('missing value');
 function sameValue(a,b){
@@ -525,7 +527,27 @@ $('undo-result').addEventListener('click',()=>{
 });
 
 // Кисть, перенос объектов, история действий и горячие клавиши
-function objectAt(n){const values=visibleSnapshot?.objects??objects;return Object.hasOwn(values,n)?values[n]:(artMapId()===3?labels[n]||'':'')}
+function objectAt(n){
+ const values=visibleSnapshot?.objects??objects, raw=Object.hasOwn(values,n)?values[n]:(artMapId()===3?labels[n]||'':'');
+ if(canEdit&&!preview)return raw;
+ const [main,extra]=unpackObjects(raw);
+ return packObjects(entryMode(main)==='hidden'?'':main,entryMode(extra)==='hidden'?'':extra);
+}
+function entryMode(id){
+ if(!id)return 'public';
+ let key=id;
+ const old=keyForObject[id];
+ if(old){
+  const copy=visibleSnapshot?(visibleSnapshot.cardCopy??{}):liveIconCopy;
+  const n=Number(copy['icon:'+old]);
+  key=old+':'+(Number.isInteger(n)&&n>=1&&n<=5?n:objectCardIcons[old][1]);
+ }
+ const mode=objectVisibility[key];
+ return mode==='hidden'||mode==='description'?mode:'public';
+}
+function guestMode(){return !canEdit||!!preview;}
+function visibilityLabel(mode){return mode==='hidden'?'Скрыт от игроков':mode==='description'?'Описание скрыто':'Видно игрокам';}
+function hasVisibleDescription(id){return !guestMode()||entryMode(id)==='public';}
 const markers={'Крепость':'fort','Руины':'ruins','Врата Царств':'gate','Место Силы':'power'};
 function renderObjects(){
  const marks=$('object-marks');
@@ -1269,10 +1291,20 @@ function objectIcon(key,variant){
 for(const button of objectButtons)button.addEventListener('click',()=>{
  const show=button.getAttribute('aria-expanded')!=='true';
  for(const item of objectButtons){
-  const on=show&&button===item;
+  const on=show&&button===item&&!item.hidden;
   item.setAttribute('aria-expanded',String(on));
   $(item.getAttribute('aria-controls')).hidden=!on;
  }
+});
+const variantButtons=[...document.querySelectorAll('[data-variant-button]')];
+function setVariantOpen(button,visible){
+ button.setAttribute('aria-expanded',String(visible));
+ $(button.getAttribute('aria-controls')).hidden=!visible;
+}
+for(const button of variantButtons)button.addEventListener('click',()=>{
+ const on=button.getAttribute('aria-expanded')!=='true';
+ const siblings=button.parentElement.querySelectorAll('[data-variant-button]');
+ for(const item of siblings)setVariantOpen(item,on&&item===button&&!item.hidden);
 });
 function updateBarOffset(){
  const rect=document.querySelector('header.bar').getBoundingClientRect();
@@ -1292,6 +1324,7 @@ function titleForEntry(id){
  return legacy?id+' · '+variantLabel(legacy):'';
 }
 function copyForEntry(id){
+ if(!hasVisibleDescription(id))return '';
  const v=variantId(id);
  if(v){
   const stored=cardSource()[variantCopyId(v.key,v.n)];
@@ -1300,11 +1333,31 @@ function copyForEntry(id){
  return keyForObject[id]?displayCopy(keyForObject[id]):'';
 }
 function renderCardCopies(){
- for(const p of cardNodes){p.textContent=displayCopy(p.dataset.cardCopy);p.hidden=!p.textContent;}
+ liveIconCopy=panelData.cardCopy??{};
+ for(const p of cardNodes){
+  const k=p.dataset.cardCopy,legacy=baseObjectKeys.has(k)?editorNames[k]:null;
+  p.textContent=legacy&&!hasVisibleDescription(legacy)?'':displayCopy(k);
+  p.hidden=!p.textContent;
+ }
  for(const item of objectButtons){
   const k=item.dataset.objectCard,variant=iconVariant(k);
   const [color,,opts]=objectCardIcons[k];
-  item.querySelector('path').setAttribute('d',opts[variant-1][1]);
+  const eligible=opts.map((_,i)=>i+1).filter(n=>!guestMode()||entryMode(k+':'+n)!=='hidden');
+  item.hidden=eligible.length===0;
+  if(item.hidden){
+   item.setAttribute('aria-expanded','false');
+   $(item.getAttribute('aria-controls')).hidden=true;
+  }
+  const glyph=eligible.includes(variant)?variant:eligible[0];
+  if(glyph)item.querySelector('path').setAttribute('d',opts[glyph-1][1]);
+  const legend=document.querySelector('[data-object-legend="'+k+'"]');
+  if(legend){
+   legend.hidden=!glyph;
+   if(glyph&&legend.dataset.glyph!==String(glyph)){
+    legend.querySelector('svg').outerHTML=objectIcon(k,glyph);
+    legend.dataset.glyph=String(glyph);
+   }
+  }
   const symbol=({ 'fort-text':'fort','ruins-text':'ruins','gate-text':'gate','power-text':'power' })[k];
   if(symbol){
    const path=$(symbol)?.querySelector('path');
@@ -1318,8 +1371,12 @@ function renderCardCopies(){
   const placeholder=document.querySelector('[data-no-object-copy="'+k+'"]');
   placeholder.hidden=!!displayCopy(k);
   for(const entry of document.querySelectorAll('[data-entry-copy^="'+k+':"]')){
-   const copy=copyForEntry(entry.dataset.entryCopy);
-   entry.textContent=copy||'Описание не задано.';
+   const code=entry.dataset.entryCopy, button=variantButtons.find(b=>b.dataset.variantButton===code), mode=entryMode(code);
+   button.hidden=guestMode()&&mode==='hidden';
+   if(button.hidden)setVariantOpen(button,false);
+   const tag=button.querySelector('[data-variant-state]');
+   tag.textContent=visibilityLabel(mode);tag.hidden=guestMode()||mode==='public';
+   entry.textContent=button.hidden?'':!hasVisibleDescription(code)?'Описание скрыто организатором.':copyForEntry(code)||'Описание не задано.';
   }
  }
 }
@@ -1327,10 +1384,10 @@ function variantLabel(key,pick=iconVariant(key)){
  return '№ '+pick+' · '+objectCardIcons[key][2][pick-1][0];
 }
 function organizerObjectGuide(){
- return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить только его описание.</p>'+
+ return '<h3 id="object-guide-title">Значки и описания</h3><p class="note">Каждый значок можно поставить отдельно. Нажми на его номер, чтобы изменить описание или настроить, что видят игроки.</p>'+
   Object.keys(objectCardIcons).map((key,i)=>{
    const [,,opts]=objectCardIcons[key];
-   const buttons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title)+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span></button>').join('');
+   const buttons=opts.map(([title],n)=>'<button type="button" class="btn object-guide-option" data-object-edit="'+key+'" data-variant="'+(n+1)+'" aria-label="'+escHTML(editorNames[key]+' № '+(n+1)+' '+title)+'" title="'+escHTML(title)+'">'+objectIcon(key,n+1)+'<span>№ '+(n+1)+'</span>'+(entryMode(key+':'+(n+1))==='public'?'':'<span class="note">'+visibilityLabel(entryMode(key+':'+(n+1)))+'</span>')+'</button>').join('');
    return '<div class="object-guide-row"><div class="object-guide-title"><div><strong>'+editorNames[key]+'</strong><p class="note">'+(i>=4?'Дополнительные метки':'Постоянные объекты')+'</p></div></div><div class="object-guide-options">'+buttons+'</div></div>';
   }).join('');
 }
@@ -1357,8 +1414,9 @@ function setPickerLayer(slot){
 function updateObjectPicker(){
  const box=$('hex-object-picker'),choice=$('hex-object-choice'),controls=$('object-layer-controls'), group=$('object-placement-group');
  const on=!!(edit&&canEdit&&!preview&&selectedHex);
+ const desc=$('hex-object-description');
  [box,choice,controls].forEach(el=>el.hidden=!on);
- if(!on)return;
+ if(!on){desc.hidden=true;return;}
  const extra=slotKey==='extra', select=$(extra?'assign-badge':'assign-object'), selected=select.value;
  const groups=groupsFor(slotKey);
  if(!groups.includes(groupKey))groupKey=groups[0];
@@ -1385,6 +1443,11 @@ function updateObjectPicker(){
  $('object-slot-placed').textContent=placed?'На гексе: '+titleForEntry(placed)+'.':extra?'На гексе нет дополнительной метки.':'На гексе нет основного объекта.';
  choice.textContent=selected&&selected!==placed?'Для сохранения: '+titleForEntry(selected)+'.':'';
  choice.hidden=!choice.textContent;
+ desc.hidden=!selected;
+ if(desc.dataset.entry!==selected){desc.dataset.entry=selected;desc.open=true;}
+ $('hex-entry-copy').textContent=selected?copyForEntry(selected)||'Описание не задано.':'';
+ const mode=entryMode(selected), tag=$('hex-entry-visibility');
+ tag.textContent=visibilityLabel(mode);tag.hidden=!selected||mode==='public';
  $('save-object').textContent=extra?'Сохранить метку':'Сохранить объект';
  $('save-object').disabled=selected===placed||!selected;
  $('remove-object').textContent=extra?'Убрать метку':'Убрать объект';
@@ -1405,10 +1468,32 @@ function openCardEditor(key,preset=null,fromGuide=false){
  const readText=()=>variant?copyForEntry(key+':'+variant):displayCopy(key);
  const current=readText();
  const heading=editorNames[key]+(variant?' · '+variantLabel(key,variant):'');
- content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+escHTML(heading)+'</h3><p class="note">Изменится только это описание. Расстановка и другие значки не изменятся.</p><form id="card-edit-form">'+'<label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
+ const entry=variant?key+':'+variant:null;
+ const choice=entry?entryMode(entry):'public';
+ const vis=entry?'<fieldset class="variant-visibility"><legend>Кто видит значок</legend><label for="entry-visibility">Видимость для игроков</label><select id="entry-visibility" '+(!visibilitySupported?'disabled':'')+'>'+
+    [['public','Показывать значок и описание'],['description','Показывать только значок'],['hidden','Скрыть значок и описание']].map(([value,label])=>'<option value="'+value+'" '+(choice===value?'selected':'')+'>'+label+'</option>').join('')+
+    '</select><button class="btn" type="button" id="entry-visibility-save" '+(!visibilitySupported?'disabled':'')+'>Сохранить видимость</button><p class="note">'+(visibilitySupported?'Это не удаляет ни текст, ни отметки на гексах.':'Видимость недоступна, пока сервер кампании не обновится.')+'</p></fieldset>':'';
+ content.innerHTML='<div class="panel-body"><button class="btn" type="button" id="panel-back">← Назад</button><h3>'+escHTML(heading)+'</h3><p class="note">Изменится только это описание. Расстановка и другие значки не изменятся.</p>'+vis+'<form id="card-edit-form"><label>Текст для игроков<textarea id="card-new" maxlength="4000">'+escHTML(current)+'</textarea></label><div class="panel-actions"><button class="btn primary" type="submit">Сохранить</button><button class="btn" type="button" id="card-clear">Удалить описание</button></div></form><p id="panel-msg" role="status"></p></div>';
  $('panel-back').onclick=()=>panelSection(fromGuide?'object-guide':null,fromGuide);
  const form=$('card-edit-form'),clear=$('card-clear'),field=$('card-new');
  const status=$('panel-msg');
+ if(entry)$('entry-visibility-save').onclick=()=>{
+  if(!visibilitySupported||!canEdit||!organizerMode||preview||mapBusy()||mapSaving||missionSaving)return;
+  const value=$('entry-visibility').value;
+  if(!['public','description','hidden'].includes(value))return;
+  if(value===entryMode(entry)){status.textContent='Видимость не изменилась.';return;}
+  const before=panelData.objectVisibility, flags={...before};
+  if(value==='public')delete flags[entry];else flags[entry]=value;
+  panelData.objectVisibility=objectVisibility=flags;
+  if(!storePanel()){
+   if(before===undefined)delete panelData.objectVisibility;else panelData.objectVisibility=before;
+   objectVisibility=before??{};
+   status.textContent='Не удалось сохранить видимость. '+($('online-sync')?.textContent??'');
+   return;
+  }
+  renderCardCopies();
+  status.textContent=visibilityLabel(value)+'.';
+ };
  let confirming=false;
  function resetConfirmation(){confirming=false;clear.textContent='Удалить описание';}
  form.oninput=resetConfirmation;
@@ -1444,7 +1529,7 @@ function openCardEditor(key,preset=null,fromGuide=false){
  };
  revealEditor(form,field);
 }
-document.querySelectorAll('[data-edit-card]').forEach(b=>b.onclick=()=>{openOrganizer();panelSection('card:'+b.dataset.editCard)});
+document.querySelectorAll('[data-edit-card]').forEach(b=>b.onclick=()=>{openOrganizer();panelSection('card:'+b.dataset.editCard+(b.dataset.editVariant?':'+b.dataset.editVariant:''))});
 function renderRosters(){
  $('roster-title-a').textContent=names[1];$('roster-title-b').textContent=names[2];
  const list=(visibleSnapshot?(visibleSnapshot.people??[]):panelData.people).filter(p=>!p.removed);
@@ -2049,6 +2134,8 @@ function installState(data,reopen=false){
  syncBase=structuredClone({map:data.map,panel:data.panel});serverKnown=structuredClone(syncBase);
  const nextMap=pinnedMapId(data.panel),switching=nextMap!==PRIMARY_MAP,newSeason=seasonOf(panelData)!==seasonOf(data.panel);
  panelData=structuredClone(data.panel);
+ objectVisibility=panelData.objectVisibility??{};liveIconCopy=panelData.cardCopy??{};
+ if(data.objectVisibilityVersion!==undefined)visibilitySupported=data.objectVisibilityVersion===1;
  if(switching){PRIMARY_MAP=current=nextMap;brush='off';edit=false;selectedHex=0;objectPlacement=false;}
  if(newSeason){tourValue=roundId=1;correctionTour=null;editingGame=null;preferredHex=0;}
  missionCatalog=panelData.missionCatalog??={changes:[],drafts:{}};
